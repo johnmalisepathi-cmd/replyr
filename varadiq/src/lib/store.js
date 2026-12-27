@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { DEMO_CREATED, DEMO_GOALS, DEMO_PROGRESS } from "./goals.js";
-import { cloudEnabled, loadCloud, saveCloud, signOut as cloudSignOut, returningFromSignIn, supabase } from "./cloud.js";
+import { cloudEnabled, loadCloud, saveCloud, signOut as cloudSignOut, returningFromSignIn, supabase, takeNext } from "./cloud.js";
 
-// Opens Today once after coming back from a sign-in link.
+// Opens the page the person was on (or the quote form) once after a sign-in link.
 let openedAfterSignIn = false;
 
 // The profile (with goals), plan progress and saved finds are always kept in
@@ -54,11 +54,11 @@ export function useAppState() {
       .finally(() => setAuthReady(true));
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       setUser(session?.user || null);
-      // Just came back from a sign-in link or Google: tidy the address and open Today.
+      // Just came back from a sign-in link or Google: tidy the address and open the page they started from.
       // (Supabase may report this as SIGNED_IN or INITIAL_SESSION, depending on timing.)
       if (session && returningFromSignIn && !openedAfterSignIn) {
         openedAfterSignIn = true;
-        window.history.replaceState(null, "", `${window.location.pathname}#/dashboard`);
+        window.history.replaceState(null, "", `${window.location.pathname}#${takeNext()}`);
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       }
     });

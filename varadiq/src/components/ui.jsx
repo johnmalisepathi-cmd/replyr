@@ -33,7 +33,8 @@ export function Logo({ compact = false }) {
   );
 }
 
-export function Nav({ route, hasProfile, user }) {
+export function Nav({ route, hasProfile, user, market = false, admin = false }) {
+  if (market) return <MarketNav route={route} user={user} admin={admin} />;
   const inApp = route !== "/" && route !== "/privacy";
   const link = (path, text) => (
     <button
@@ -94,6 +95,39 @@ export function Nav({ route, hasProfile, user }) {
   );
 }
 
+// Top menu for the manufacturing marketplace.
+function MarketNav({ route, user, admin }) {
+  const link = (path, text) => (
+    <button
+      onClick={() => go(path)}
+      className={`shrink-0 rounded-full px-2.5 py-1.5 text-sm font-medium transition sm:px-3 ${route === path ? "bg-white/15 text-white" : "text-slate-300 hover:text-white"}`}
+    >
+      {text}
+    </button>
+  );
+  return (
+    <header className="sticky top-0 z-30 border-b border-white/10 bg-navy-950/90 backdrop-blur">
+      <div className="section flex h-16 items-center justify-between gap-2">
+        <Logo compact={route !== "/"} />
+        <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
+          {link("/suppliers", "For workshops")}
+          {admin && link("/admin", "Admin")}
+          {cloudEnabled && (
+            <button
+              onClick={() => go("/account")}
+              aria-label={user ? `Account: ${user.email}` : "Sign in"}
+              className={`ml-1 flex h-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${user ? "w-8 bg-brand-500 text-white" : "px-2.5 text-slate-300 hover:text-white"}`}
+            >
+              {user ? (user.email || "?")[0].toUpperCase() : "Sign in"}
+            </button>
+          )}
+          <button onClick={() => go("/quote")} className="btn-primary ml-1 shrink-0 px-4 py-2 text-sm">Get a quote</button>
+        </nav>
+      </div>
+    </header>
+  );
+}
+
 export function SampleBanner() {
   return (
     <div className="border-b border-white/10 bg-navy-900 text-slate-300">
@@ -144,13 +178,14 @@ export function Footer() {
         <div>
           <Logo />
           <p className="mt-3 max-w-xs text-sm">
-            Your AI goal agent. Tell it a goal, and it plans it, watches it and keeps you moving until it's done.
+            Upload your design. VaradIQ splits it by process and verified local workshops make it.
           </p>
         </div>
         <div className="text-sm">
           <p className="font-semibold text-white">Product</p>
           <ul className="mt-3 space-y-2">
-            <li><button onClick={() => go("/onboarding")} className="hover:text-white">Open the app</button></li>
+            <li><button onClick={() => go("/quote")} className="hover:text-white">Get a quote</button></li>
+            <li><button onClick={() => go("/suppliers")} className="hover:text-white">Join as a workshop</button></li>
             <li><button onClick={() => go("/privacy")} className="hover:text-white">Privacy & data sources</button></li>
           </ul>
         </div>
@@ -160,16 +195,16 @@ export function Footer() {
             {CONTACT_EMAIL ? (
               <a href={`mailto:${CONTACT_EMAIL}`} className="hover:text-white">{CONTACT_EMAIL}</a>
             ) : (
-              "Use the early-access form above"
+              "hello@varadiq.com"
             )}
           </p>
-          <p className="mt-2">Early access now open.</p>
+          <p className="mt-2">Perth & WA · early access</p>
         </div>
       </div>
       <div className="border-t border-white/10">
         <div className="section py-5 text-xs">
-          © {new Date().getFullYear()} VaradIQ. Pre-launch. Features described are in development. VaradIQ
-          never books, buys or pays on your behalf. Suggestions are general information, not financial advice.
+          © {new Date().getFullYear()} VaradIQ. Early access. Every quote states its price, lead time and terms; nothing is
+          ordered until you approve a quote.
         </div>
       </div>
     </footer>

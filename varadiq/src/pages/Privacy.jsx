@@ -7,6 +7,24 @@ export default function Privacy() {
       <h1 className="mt-4 text-3xl font-bold tracking-tight">Privacy & how it works</h1>
       <div className="mt-6 space-y-6 text-slate-700">
         <section>
+          <h2 className="text-lg font-semibold text-slate-900">Quote requests, drawings and workshops</h2>
+          <p className="mt-2">
+            <strong>Quote requests.</strong> When you request a quote, we store your email, name, phone (if given), job details and
+            the files you upload, in private storage (Supabase). Only you and the VaradIQ team can open them. To get prices, we share
+            the drawings and details of each part only with the workshops we ask to quote that part. We don't sell your designs or use
+            them for anything else.
+          </p>
+          <p className="mt-2">
+            <strong>Workshops.</strong> When a workshop joins, we store its business and contact details and capabilities. We use them
+            to check the workshop and to send it requests for quotes. Customers see the finished quote from VaradIQ, not your
+            contact details, unless you agree otherwise.
+          </p>
+          <p className="mt-2">
+            <strong>Emails.</strong> We email you about your quotes or your workshop profile (sent through Resend). To have your
+            requests, files or workshop details removed, email hello@varadiq.com.
+          </p>
+        </section>
+        <section>
           <h2 className="text-lg font-semibold text-slate-900">What we collect on this website</h2>
           <p className="mt-2">
             If you join early access, we receive your first name, email, where you live, the first goal you'd like watched and any

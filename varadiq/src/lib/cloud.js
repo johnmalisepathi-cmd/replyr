@@ -22,9 +22,27 @@ export const googleEnabled = cloudEnabled && import.meta.env.VITE_GOOGLE_SIGNIN 
 // app's #/ page addresses. The app then opens Today.
 const redirect = () => `${window.location.origin}/`;
 
+// The page to open after signing in (kept in this browser while the email is on its way).
+const NEXT_KEY = "varadiq:next";
+export function rememberNext(path) {
+  try {
+    if (path) localStorage.setItem(NEXT_KEY, path);
+  } catch {}
+}
+export function takeNext(fallback = "/quote") {
+  try {
+    const p = localStorage.getItem(NEXT_KEY);
+    localStorage.removeItem(NEXT_KEY);
+    return p && p.startsWith("/") ? p : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 /** Emails a one-tap sign-in link. Resolves {error} (null on success). */
-export async function sendMagicLink(email) {
+export async function sendMagicLink(email, next) {
   if (!supabase) return { error: "Accounts aren't set up yet." };
+  rememberNext(next);
   const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { emailRedirectTo: redirect() } });
   return { error: error?.message || null };
 }

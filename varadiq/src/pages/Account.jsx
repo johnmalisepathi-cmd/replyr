@@ -1,25 +1,15 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { go } from "../lib/router.js";
-import { cloudEnabled, deleteCloud, googleEnabled, loadEmailsOff, setEmailsOff, sendMagicLink, signInWithGoogle } from "../lib/cloud.js";
+import { cloudEnabled, deleteCloud, googleEnabled, sendMagicLink, signInWithGoogle } from "../lib/cloud.js";
 import Mandala from "../components/Mandala.jsx";
 
-const SYNC_TEXT = {
-  loading: "Loading your goals…",
-  saving: "Saving…",
-  saved: "All changes saved to your account ✓",
-  error: "Couldn't save just now. Your goals are safe in this browser and will save again on your next change.",
-};
 
 // Sign in (Google or an emailed link), see account status, sign out or delete data.
-export default function Account({ user, sync, signOut }) {
+export default function Account({ user, signOut }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const [sent, setSent] = useState(false);
-  const [emailsOff, setOff] = useState(null);
-  useEffect(() => {
-    if (user) loadEmailsOff(user.id).then(setOff).catch(() => setOff(false));
-  }, [user]);
 
   if (!cloudEnabled) {
     return (
@@ -42,43 +32,19 @@ export default function Account({ user, sync, signOut }) {
               <p className="truncate font-semibold">{user.email}</p>
             </div>
           </div>
-          <p className={`mt-4 text-sm ${sync === "error" ? "text-amber-700" : "text-slate-600"}`} role="status">{SYNC_TEXT[sync] || ""}</p>
-          <p className="mt-2 text-sm text-slate-600">Your goals, plans and picks are saved to your account and appear on every device where you sign in.</p>
-          <div className="mt-5 flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
-            <div>
-              <p className="text-sm font-semibold">Deal alert emails</p>
-              <p className="text-xs text-slate-500">When a watched goal has something cheaper or better.</p>
-            </div>
-            {emailsOff !== null && (
-              <button
-                onClick={async () => {
-                  const next = !emailsOff;
-                  setOff(next);
-                  try {
-                    await setEmailsOff(user.id, next);
-                  } catch {
-                    setOff(!next);
-                    setNote("Couldn't change that just now. Please try again.");
-                  }
-                }}
-                aria-pressed={!emailsOff}
-                className={`btn shrink-0 px-4 py-2 ${emailsOff ? "border border-slate-300 text-slate-700" : "bg-emerald-500 text-white"}`}
-              >
-                {emailsOff ? "Off" : "On ✓"}
-              </button>
-            )}
-          </div>
+          <p className="mt-4 text-sm text-slate-600">Your quote requests and workshop details are saved to your account and appear on every device where you sign in.</p>
           <div className="mt-6 flex flex-wrap gap-2">
-            <button onClick={() => go("/dashboard")} className="btn-primary">Go to Today</button>
+            <button onClick={() => go("/quote")} className="btn-primary">My quote requests</button>
+            <button onClick={() => go("/suppliers")} className="btn-ghost">My workshop profile</button>
             <button onClick={async () => { await signOut(); go("/"); }} className="btn-ghost">Sign out</button>
           </div>
         </div>
         <div className="mt-6 rounded-2xl border border-red-200 p-5">
           <p className="font-semibold text-red-800">Delete my data</p>
-          <p className="mt-1 text-sm text-slate-600">Removes your goals, plans and picks from VaradIQ and signs you out. This can't be undone.</p>
+          <p className="mt-1 text-sm text-slate-600">Removes your saved settings and signs you out. Quote requests and workshop details are kept so we can finish open jobs; email hello@varadiq.com to have those removed too.</p>
           <button
             onClick={async () => {
-              if (!window.confirm("Delete all your VaradIQ goals and data? This can't be undone.")) return;
+              if (!window.confirm("Delete your saved VaradIQ settings and sign out? This can't be undone.")) return;
               try {
                 await deleteCloud(user.id);
                 await signOut();
@@ -102,7 +68,7 @@ export default function Account({ user, sync, signOut }) {
       <div className="card p-6 text-center">
         <Mandala size={56} className="mx-auto" />
         <h1 className="mt-3 text-2xl font-bold">Sign in to VaradIQ</h1>
-        <p className="mb-6 mt-2 text-sm text-slate-600">Save your goals, use them on every device, and let your agent search for them every day. Free, no password needed.</p>
+        <p className="mb-6 mt-2 text-sm text-slate-600">Request quotes, track your jobs, or manage your workshop profile. Free, no password needed.</p>
 
         {googleEnabled && (
           <>
@@ -141,9 +107,9 @@ export default function Account({ user, sync, signOut }) {
               e.preventDefault();
               setBusy("email");
               setNote("");
-              const { error } = await sendMagicLink(email);
+              const { error } = await sendMagicLink(email, "/quote");
               setBusy("");
-              if (error) setNote(error);
+              if (error) setNote(/load failed|failed to fetch|network/i.test(error) ? "We couldn't reach the sign-in service just now. Please try again in a minute." : error);
               else setSent(true);
             }}
             className="space-y-2 text-left"
