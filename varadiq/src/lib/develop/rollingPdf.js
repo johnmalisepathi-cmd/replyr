@@ -169,7 +169,7 @@ export async function rollingPDF(items, results) {
     // section inset
     round(p, card.x + 12, card.y + 12, 150, 120, 8, C.soft);
     text(p, "SECTION / ORIENTATION", card.x + 20, card.y + 120, 6.5, { bold: true, color: C.grey });
-    drawSection(p, it, r, { x: card.x + 40, y: card.y + 42, w: 80, h: 72 });
+    drawSection(p, it, r, { x: card.x + 24, y: card.y + 40, w: 72, h: 76 });
     text(p, r.p.toe || (orientShort(it, r) === "-" ? "Symmetric section" : orientShort(it, r)), card.x + 20, card.y + 32, 8, { bold: true, color: r.p.toe ? C.navy : C.ink });
     text(p, r.p.toe ? (r.p.toe === "TOE IN" ? "Toe points to the centre" : "Toe points away from centre") : "Blue dot: centre of the roll", card.x + 20, card.y + 21, 6.5, { color: C.slate });
 
@@ -306,53 +306,60 @@ function drawArc(p, it, r, box, text) {
 }
 
 // ---------- section cross-section with orientation ----------
-// The section is drawn where it sits on the roll: the centre of the roll is
-// straight below (marked), the inside face is at the bottom, the outside
-// face at the top. For angles the toe is labelled.
+// The section is drawn as it sits on the roll with the centre of the roll to
+// the RIGHT: the inside face is on the right, the outside face on the left.
+// For angles the toe is labelled; the face the radius is measured to is red.
 function drawSection(p, it, r, b) {
   const { outer, inner } = sectionOutline(it.type, it.size, it.orient);
   const us = outer.map((q) => q[0]);
   const vs = outer.map((q) => q[1]);
   const depth = Math.max(...us);
-  const across = Math.max(...vs) - Math.min(...vs);
-  const s = Math.min((b.h - 26) / depth, (b.w - 10) / across);
-  const cx = b.x + b.w / 2;
-  const base = b.y + 22; // inside face
-  const P = ([u, v]) => ({ x: cx + v * s, y: base + u * s });
-  const path = (pl) => pl.map((q, j) => `${j ? "L" : "M"}${(P(q).x - cx).toFixed(2)},${(-(P(q).y - base)).toFixed(2)}`).join(" ") + " Z";
+  const vMin = Math.min(...vs);
+  const across = Math.max(...vs) - vMin;
+  const secW = 58;
+  const s = Math.min(secW / depth, (b.h - 34) / across);
+  const insideX = b.x + 8 + depth * s; // inside face (nearest the centre)
+  const midY = b.y + 10 + (b.h - 34) / 2;
+  const vMid = vMin + across / 2;
+  const P = ([u, v]) => ({ x: insideX - u * s, y: midY + (v - vMid) * s });
+  const ox = insideX;
+  const oy = midY;
+  const path = (pl) => pl.map((q, j) => `${j ? "L" : "M"}${(P(q).x - ox).toFixed(2)},${(-(P(q).y - oy)).toFixed(2)}`).join(" ") + " Z";
   const blue = rgb(0.15, 0.39, 0.92);
   const grey = rgb(0.45, 0.5, 0.58);
-  // inside and outside faces of the roll, as faint curved guide lines
+  const red = rgb(0.8, 0.13, 0.13);
+  const top = midY + (across * s) / 2;
+  const bot = midY - (across * s) / 2;
+  // inside and outside faces of the roll: faint curves bowing towards the centre
   [0, depth].forEach((u) => {
-    const y = base + u * s;
-    p.drawSvgPath(`M${-b.w / 2 - 14},6 Q0,-6 ${b.w / 2 + 14},6`, { x: cx, y, borderColor: rgb(0.75, 0.8, 0.86), borderWidth: 0.6, borderDashArray: [3, 2] });
+    const x = insideX - u * s;
+    p.drawSvgPath(`M-5,${-(top - oy) - 12} Q5,0 -5,${-(bot - oy) + 12}`, { x, y: oy, borderColor: rgb(0.75, 0.8, 0.86), borderWidth: 0.6, borderDashArray: [3, 2] });
   });
-  p.drawSvgPath(path(outer), { x: cx, y: base, color: rgb(0.58, 0.64, 0.72), borderColor: rgb(0.06, 0.09, 0.16), borderWidth: 0.7 });
-  if (inner) p.drawSvgPath(path(inner), { x: cx, y: base, color: rgb(0.96, 0.97, 0.98), borderColor: rgb(0.06, 0.09, 0.16), borderWidth: 0.6 });
-  // centre of the roll, straight below
-  const cy = b.y + 4;
-  p.drawLine({ start: { x: cx, y: base - 2 }, end: { x: cx, y: cy + 3 }, thickness: 0.8, color: blue, dashArray: [3, 2] });
-  p.drawCircle({ x: cx, y: cy + 2, size: 2.2, color: blue });
-  p.drawText("CENTRE OF ROLL", { x: cx + 6, y: cy, size: 5.8, color: blue });
-  p.drawText("OUTSIDE", { x: b.x - 4, y: base + depth * s + 3, size: 5.5, color: grey });
-  p.drawText("INSIDE", { x: b.x - 4, y: base - 8, size: 5.5, color: grey });
-  // the face the radius is measured to
+  p.drawSvgPath(path(outer), { x: ox, y: oy, color: rgb(0.58, 0.64, 0.72), borderColor: rgb(0.06, 0.09, 0.16), borderWidth: 0.7 });
+  if (inner) p.drawSvgPath(path(inner), { x: ox, y: oy, color: rgb(0.96, 0.97, 0.98), borderColor: rgb(0.06, 0.09, 0.16), borderWidth: 0.6 });
+  p.drawText("OUTSIDE", { x: insideX - depth * s - 14, y: top + 5, size: 5.5, color: grey });
+  p.drawText("INSIDE", { x: insideX - 8, y: top + 5, size: 5.5, color: grey });
+  // centre of the roll, to the right
+  const cx = b.x + b.w + 40;
+  p.drawLine({ start: { x: insideX + 2, y: midY }, end: { x: cx - 3, y: midY }, thickness: 0.8, color: blue, dashArray: [3, 2] });
+  p.drawCircle({ x: cx, y: midY, size: 2.4, color: blue });
+  p.drawText("CENTRE", { x: cx - 12, y: midY - 11, size: 5.8, color: blue });
+  p.drawText("OF ROLL", { x: cx - 13, y: midY - 18, size: 5.8, color: blue });
+  // the face the radius is measured to, with the radius arrow from the centre
   const refU = it.radiusTo === "outside" ? depth : it.radiusTo === "centre" ? depth / 2 : 0;
-  const ry = base + refU * s;
-  const red2 = rgb(0.8, 0.13, 0.13);
-  p.drawLine({ start: { x: cx - across * s / 2 - 6, y: ry }, end: { x: cx + across * s / 2 + 6, y: ry }, thickness: 1.3, color: red2 });
-  p.drawLine({ start: { x: cx + across * s / 2 + 22, y: cy + 3 }, end: { x: cx + across * s / 2 + 22, y: ry }, thickness: 0.9, color: red2 });
-  [-1, 1].forEach((sg) => p.drawLine({ start: { x: cx + across * s / 2 + 22, y: ry }, end: { x: cx + across * s / 2 + 22 + 2.5 * sg, y: ry - 6 }, thickness: 0.9, color: red2 }));
-  p.drawText(`R${Math.round(Number(it.radius))}`, { x: cx + across * s / 2 + 25, y: (cy + ry) / 2, size: 6.5, color: red2 });
+  const rx = insideX - refU * s;
+  const ay = top + 16;
+  p.drawLine({ start: { x: rx, y: bot - 3 }, end: { x: rx, y: ay }, thickness: 1.3, color: red });
+  p.drawLine({ start: { x: cx, y: midY + 3 }, end: { x: cx, y: ay }, thickness: 0.5, color: red, dashArray: [1.5, 1.5] });
+  p.drawLine({ start: { x: cx, y: ay }, end: { x: rx, y: ay }, thickness: 0.9, color: red });
+  [-1, 1].forEach((sg) => p.drawLine({ start: { x: rx, y: ay }, end: { x: rx + 6, y: ay + 2.5 * sg }, thickness: 0.9, color: red }));
+  p.drawText(`R${Math.round(Number(it.radius))}`, { x: (rx + cx) / 2 - 8, y: ay + 3, size: 6.5, color: red });
   // toe label for angles: the free end of the radial leg
   if (it.type === "EA" || it.type === "UA") {
     const legIn = it.orient?.startsWith("in");
-    const tip = P([legIn ? 0 : depth, outer[1][1]]);
-    const red = rgb(0.8, 0.13, 0.13);
-    const tx = tip.x - 30;
-    const ty = legIn ? tip.y + 2 : tip.y - 2;
-    p.drawLine({ start: { x: tx + 14, y: ty }, end: { x: tip.x - 2, y: tip.y }, thickness: 0.8, color: red });
-    p.drawText("TOE", { x: tx - 4, y: ty - 2, size: 7, color: red });
+    const tip = P([legIn ? 0 : depth, vMin + 1]);
+    p.drawLine({ start: { x: tip.x, y: tip.y - 1 }, end: { x: tip.x + (legIn ? 8 : -8), y: tip.y - 6 }, thickness: 0.8, color: red });
+    p.drawText("TOE", { x: tip.x + (legIn ? 9 : -22), y: tip.y - 9, size: 6.5, color: red });
   }
 }
 
