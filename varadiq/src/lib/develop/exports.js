@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
 import { edgePoints, holeLabel, sweep } from "./geometry.js";
 import { bentProfile, gaViews } from "./views.js";
 import { partPolys, shadePolys } from "./shade.js";
+import { transitionEnvelope } from "./transition.js";
 
 // Production files for flat patterns: DXF (R12, millimetres) for the cutting
 // machine and a scaled A3 PDF drawing for the workshop.
@@ -9,6 +10,7 @@ import { partPolys, shadePolys } from "./shade.js";
 // DXF layers:  CUT      outline to cut (green included) and holes / slots
 //              NOMINAL  outline without green (for marking / checking), green colour
 //              BEND     bend lines (centre of the bend), blue
+//              ETCH     etch lines of transitions / eccentric cones, with the bend angle at each
 //              TEXT     Assy No., Part No., material, thickness, quantity, bend notes
 //
 // info: { assy, part, desc, grade, thickness, qty, bevels: { edgeId: { angle, land, side } } }
@@ -16,6 +18,7 @@ import { partPolys, shadePolys } from "./shade.js";
 const GAP = 60; // mm between pieces in the DXF
 
 function shift(e, dx, dy) {
+  if (e.kind === "poly") return { ...e, pts: e.pts.map((q) => [q[0] + dx, q[1] + dy]) };
   if (e.kind === "line") return { ...e, a: [e.a[0] + dx, e.a[1] + dy], b: [e.b[0] + dx, e.b[1] + dy] };
   return { ...e, c: [e.c[0] + dx, e.c[1] + dy] };
 }
@@ -41,13 +44,17 @@ export function toDXF(pieces, info) {
   put(0, "LTYPE", 2, "CONTINUOUS", 70, 0, 3, "Solid line", 72, 65, 73, 0, 40, 0);
   put(0, "LTYPE", 2, "DASHED", 70, 0, 3, "Dashed __ __ __", 72, 65, 73, 2, 40, 15, 49, 10, 49, -5);
   put(0, "ENDTAB");
-  put(0, "TABLE", 2, "LAYER", 70, 4);
-  [["CUT", 7, "CONTINUOUS"], ["NOMINAL", 3, "DASHED"], ["BEND", 5, "DASHED"], ["TEXT", 2, "CONTINUOUS"]].forEach(([n, c, lt]) => put(0, "LAYER", 2, n, 70, 0, 62, c, 6, lt));
+  put(0, "TABLE", 2, "LAYER", 70, 5);
+  [["CUT", 7, "CONTINUOUS"], ["NOMINAL", 3, "DASHED"], ["BEND", 5, "DASHED"], ["ETCH", 6, "CONTINUOUS"], ["TEXT", 2, "CONTINUOUS"]].forEach(([n, c, lt]) => put(0, "LAYER", 2, n, 70, 0, 62, c, 6, lt));
   put(0, "ENDTAB", 0, "ENDSEC");
   put(0, "SECTION", 2, "ENTITIES");
 
   const edge = (e, layer) => {
     if (e.kind === "line") return put(0, "LINE", 8, layer, 10, f(e.a[0]), 20, f(e.a[1]), 11, f(e.b[0]), 21, f(e.b[1]));
+    if (e.kind === "poly") {
+      for (let i = 1; i < e.pts.length; i++) put(0, "LINE", 8, layer, 10, f(e.pts[i - 1][0]), 20, f(e.pts[i - 1][1]), 11, f(e.pts[i][0]), 21, f(e.pts[i][1]));
+      return;
+    }
     if (sweep(e) > 2 * Math.PI - 1e-6) return put(0, "CIRCLE", 8, layer, 10, f(e.c[0]), 20, f(e.c[1]), 40, f(e.r));
     // DXF arcs run counter-clockwise from the start angle to the end angle.
     const [s, t] = e.ccw ? [e.start, e.end] : [e.end, e.start];
@@ -66,6 +73,19 @@ export function toDXF(pieces, info) {
     (pc.bendLines || []).forEach((b) => {
       put(0, "LINE", 8, "BEND", 10, f(b.a[0] + dx), 20, f(b.a[1] + dy), 11, f(b.b[0] + dx), 21, f(b.b[1] + dy));
       text(b.a[0] + dx + 3, b.a[1] + dy + th, th, b.label);
+    });
+    // Etch lines (press-brake lines of transitions / eccentric cones) with their bend angle.
+    // They stop 3 mm short of each edge so the etch never marks the cut.
+    (pc.etchLines || []).forEach((el) => {
+      const d = [el.b[0] - el.a[0], el.b[1] - el.a[1]];
+      const L = Math.hypot(...d) || 1;
+      const u = [d[0] / L, d[1] / L];
+      const A = [el.a[0] + u[0] * 3 + dx, el.a[1] + u[1] * 3 + dy];
+      const B = [el.b[0] - u[0] * 3 + dx, el.b[1] - u[1] * 3 + dy];
+      put(0, "LINE", 8, "ETCH", 10, f(A[0]), 20, f(A[1]), 11, f(B[0]), 21, f(B[1]));
+      const tx = Math.max(3, Math.min(12, L / 25));
+      const m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+      put(0, "TEXT", 8, "ETCH", 10, f(m[0] + u[1] * 2), 20, f(m[1] - u[0] * 2), 40, f(tx), 1, `${el.id} ${el.angle.toFixed(1)}%%d`, 50, f(toDeg(Math.atan2(u[1], u[0]))));
     });
     const h = Math.max(5, Math.min(30, Math.min(pc.box.w, pc.box.h) / 15));
     const cx = x0 + pc.box.w * 0.15;
@@ -108,7 +128,7 @@ const COL = {
   green: rgb(0.02, 0.6, 0.35),
   white: rgb(1, 1, 1),
 };
-const KIND_LABEL = { cone: "CONE", cylinder: "ROLLED SHELL", bent: "PRESS BRAKE", plate: "LASER ONLY" };
+const KIND_LABEL = { cone: "CONE", cylinder: "ROLLED SHELL", bent: "PRESS BRAKE", plate: "LASER ONLY", transition: "TRANSITION · PRESS BRAKE" };
 
 function kit(doc, F, meta) {
   let pageNo = 0;
@@ -200,6 +220,7 @@ function partSummary(info, pieces, kind) {
 export function envelope(kind, dims, t) {
   if (kind === "cone") return { L: 2 * dims.r1 + t, W: 2 * dims.r1 + t, H: dims.H };
   if (kind === "cylinder") return { L: dims.D + t, W: dims.D + t, H: dims.H };
+  if (kind === "transition") return transitionEnvelope(dims, t);
   if (kind === "bent") {
     const o = bentProfile(dims).outline;
     const xs = o.map((q) => q[0]);
@@ -364,6 +385,7 @@ function drawFlatPage(K, info, pc, i, n, sum) {
     [pc.sym?.symmetric ? "SYMMETRICAL" : "NOT SYMMETRICAL · CHECK ORIENTATION", pc.sym?.symmetric ? "teal" : "red"],
     ...(bends.length ? [[`${bends.length} BEND${bends.length > 1 ? "S" : ""} · DIRECTIONS AS SEEN FROM THIS FACE`, "blue"]] : []),
     ...(holes.length ? [[`${holes.length} HOLE${holes.length > 1 ? "S" : ""}`, "amber"]] : []),
+    ...((pc.etchLines || []).length ? [[`${pc.etchLines.length} ETCH LINES · OUTSIDE FACE SHOWN`, "red"]] : []),
     ...(hasGreen ? [["GREEN ADDED", "teal"]] : []),
   ]);
   const card = { x: PM, y: 44, w: 760, h: PH - 140 - 44 };
@@ -400,6 +422,19 @@ function drawFlatPage(K, info, pc, i, n, sum) {
     const tip = up ? ay + 20 : ay - 4;
     const base = up ? ay + 13 : ay + 3;
     [-4, 4].forEach((dx) => p.drawLine({ start: { x: ax + dx, y: base }, end: { x: ax, y: tip }, color: COL.blue, thickness: 1.4 }));
+  });
+  const etch = pc.etchLines || [];
+  etch.forEach((el, j) => {
+    p.drawLine({ start: P(el.a), end: P(el.b), color: COL.red, thickness: 0.7, dashArray: [2, 2] });
+    // label at the top end, alternating a little so neighbours don't collide
+    const A = P(el.a);
+    const B = P(el.b);
+    const u = [(B.x - A.x) / (Math.hypot(B.x - A.x, B.y - A.y) || 1), (B.y - A.y) / (Math.hypot(B.x - A.x, B.y - A.y) || 1)];
+    // stagger along the line (3 positions) so neighbouring labels never sit side by side
+    const L = Math.hypot(B.x - A.x, B.y - A.y);
+    const f = [0.12, 0.3, 0.48][j % 3];
+    const at = { x: B.x - u[0] * L * f, y: B.y - u[1] * L * f };
+    K.text(p, el.id, at.x + 2, at.y - 2, 5.5, { bold: true, color: COL.red });
   });
   // labels only on edges with green or a bevel
   pc.edges.forEach((e) => {
@@ -452,7 +487,7 @@ function drawFlatPage(K, info, pc, i, n, sum) {
   }
   K.text(p, `SCALE 1:${scale} ON A3`, card.x + card.w - 16, card.y + 14, 8, { bold: true, color: COL.slate, align: "right" });
   // legend
-  const lg = [["Cut line", COL.ink, undefined], ...(hasGreen ? [["Nominal line (before green)", COL.green, [6, 3]]] : []), ...(bends.length ? [["Bend line", COL.blue, [10, 3, 2, 3]]] : [])];
+  const lg = [["Cut line", COL.ink, undefined], ...(hasGreen ? [["Nominal line (before green)", COL.green, [6, 3]]] : []), ...(bends.length ? [["Bend line", COL.blue, [10, 3, 2, 3]]] : []), ...(etch.length ? [["Etch line (press here)", COL.red, [2, 2]]] : [])];
   lg.forEach(([s, c, dash], j) => {
     const lx = card.x + 16 + j * 170;
     p.drawLine({ start: { x: lx, y: card.y + 18 }, end: { x: lx + 22, y: card.y + 18 }, thickness: 1.2, color: c, dashArray: dash });
@@ -481,6 +516,11 @@ function drawFlatPage(K, info, pc, i, n, sum) {
       const up = /^UP/.test(bl.label);
       return [`B${j + 1}`, up ? "UP" : "DOWN", bl.label.replace(/^(UP|DOWN) /, ""), n1(pos)];
     }), 8);
+  }
+  if (etch.length) {
+    const rows = Math.max(4, Math.floor((y - 70) / 15) - 4);
+    const list = etch.length > rows ? [...etch.slice(0, rows - 1)] : etch;
+    y = K.grid(p, rx, y, rw, "ETCH LINES · PRESS TOWARDS THE INSIDE", [["LINE", 0], ["BEND ANGLE", 60, "left"], ["LENGTH", rw - 24, "right"]], [...list.map((el) => [el.id, `${el.angle.toFixed(1)}°`, n1(el.length)]), ...(etch.length > list.length ? [[`+${etch.length - list.length} more`, "see DXF layer ETCH", ""]] : [])], rows + 1);
   }
   if (holes.length) y = K.grid(p, rx, y, rw, "HOLES (from 0,0)", [["HOLE", 0], ["SIZE", 45, "left"], ["X", rw - 80, "right"], ["Y", rw - 24, "right"]], holes.map((h) => [h.id, holeLabel(h), n1(h.x), n1(h.y)]), Math.max(4, Math.floor((y - 70) / 15) - 3));
 }

@@ -11,12 +11,13 @@ import { rolledEnvelope } from "./dispatch.js";
 
 const PROC = {
   cone: ["Laser cutting", "Plate & section rolling"],
+  transition: ["Laser cutting", "Press brake bending"],
   cylinder: ["Laser cutting", "Plate & section rolling"],
   bent: ["Laser cutting", "Press brake bending"],
   plate: ["Laser cutting"],
   section: ["Plate & section rolling"],
 };
-const KIND_NAME = { cone: "Cone", cylinder: "Rolled shell", bent: "Bent plate", plate: "Flat plate", section: "Rolled section" };
+const KIND_NAME = { transition: "Transition", cone: "Cone", cylinder: "Rolled shell", bent: "Bent plate", plate: "Flat plate", section: "Rolled section" };
 const perimeter = (pts) => pts.reduce((s, q, i) => s + Math.hypot(q[0] - pts[(i + 1) % pts.length][0], q[1] - pts[(i + 1) % pts.length][1]), 0);
 const n0 = (v) => Math.round(Number(v) || 0).toLocaleString("en-AU");
 const safe = (s) => String(s).replace(/[^\w.-]+/g, "_");
@@ -35,7 +36,7 @@ export async function buildRfqLines(parts, sections) {
       continue;
     }
     const kind = c.dev.kind;
-    const info = { assy: p.assy, part: p.name, desc: p.desc, grade: p.grade, thickness: c.t, qty: p.qty, bevels: p.bevels, ga: { kind, dims: c.dev.dims, t: c.t, segments: Number(p.segments) || 1, holes: p.shape === "cone" ? [] : p.holes } };
+    const info = { assy: p.assy, part: p.name, desc: p.desc, grade: p.grade, thickness: c.t, qty: p.qty, bevels: p.bevels, ga: { kind, dims: c.dev.dims, t: c.t, segments: Number(p.segments) || 1, holes: ["cone", "transition"].includes(p.shape) ? [] : p.holes } };
     const m = mark(info);
     const base = safe(`${m}-${p.grade}-${c.t}mm`);
     const pdf = await toPDF(c.pieces, info, c.dev.facts);
@@ -65,10 +66,11 @@ export async function buildRfqLines(parts, sections) {
         envelope: `${n0(c.env.L)} × ${n0(c.env.W)} × ${n0(c.env.H)}`,
         symmetric: c.pieces.every((q) => q.sym?.symmetric),
         env: c.env,
-        bend_lines: (pc.bendLines || []).map((b) => b.label),
+        bend_lines: [...(pc.bendLines || []).map((b) => b.label), ...c.pieces.flatMap((q) => (q.etchLines || []).map((e) => e.label))],
         radius_in: kind === "bent" ? c.R : null,
         k: kind === "bent" ? Math.round(c.K * 1000) / 1000 : null,
-        form: kind === "cone" ? `Ø${p.dLarge} → Ø${p.dSmall} × ${p.height} high (${p.basis} Ø)` : kind === "cylinder" ? `Ø${p.diameter} × ${p.height} high (${p.basis} Ø)` : kind === "bent" ? `${(p.legs || []).map((l) => l.leg_mm).join(" / ")} legs · ${p.length} long` : `${p.length} × ${p.width}`,
+        etch_lines: c.pieces.reduce((s, q) => s + (q.etchLines || []).length, 0),
+        form: kind === "transition" ? `${p.bottom === "round" ? `Ø${p.dLarge}` : `${p.rectL} × ${p.rectW}`} → Ø${p.dSmall} × ${p.height} high${Number(p.offsetX) || Number(p.offsetY) ? `, offset X${p.offsetX || 0} Y${p.offsetY || 0}` : ""} (${p.basis})` : kind === "cone" ? `Ø${p.dLarge} → Ø${p.dSmall} × ${p.height} high (${p.basis} Ø)` : kind === "cylinder" ? `Ø${p.diameter} × ${p.height} high (${p.basis} Ø)` : kind === "bent" ? `${(p.legs || []).map((l) => l.leg_mm).join(" / ")} legs · ${p.length} long` : `${p.length} × ${p.width}`,
         bevels_text: Object.entries(p.bevels || {}).filter(([, b]) => Number(b?.angle) > 0).map(([e, b]) => `${e}: ${b.angle}°${b.side ? ` ${b.side}` : ""}`).join(", "),
         notes: p.notes || "",
       },

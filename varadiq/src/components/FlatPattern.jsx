@@ -29,6 +29,12 @@ export default function FlatPattern({ piece, selected, onPick, height = 340 }) {
           <text x={bl.b[0] + px(4)} y={-bl.b[1] + px(14)} fontSize={px(12)} fill="#2563eb">{bl.label}</text>
         </g>
       ))}
+      {(piece.etchLines || []).map((el, i) => (
+        <g key={`e${i}`} pointerEvents="none">
+          <line x1={el.a[0]} y1={-el.a[1]} x2={el.b[0]} y2={-el.b[1]} stroke="#dc2626" strokeWidth={px(1)} strokeDasharray={`${px(3)} ${px(3)}`} />
+          <text x={el.b[0]} y={-el.b[1] - px(4)} fontSize={px(10)} fill="#b91c1c" textAnchor="middle">{el.id}</text>
+        </g>
+      ))}
       {(piece.holes || []).map((h) => {
         const pts = h.edges.flatMap((e) => edgePoints(e, 2 / k));
         if (!pts.length) return null;

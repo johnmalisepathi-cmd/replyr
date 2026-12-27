@@ -48,10 +48,15 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "shape", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
+        required: ["name", "shape", "transition_type", "rect_length_mm", "rect_width_mm", "offset_x_mm", "offset_y_mm", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
         properties: {
           name: { type: "string", description: "Part mark or short name, e.g. 'P1 Cone' or 'Side plate'" },
-          shape: { type: "string", enum: ["cone", "cylinder", "flat_plate", "bent_plate", "other"] },
+          shape: { type: "string", enum: ["cone", "transition", "cylinder", "flat_plate", "bent_plate", "other"], description: "cone = concentric (both centres on one axis); transition = square-to-round, rectangle-to-round, or an eccentric (offset) cone" },
+          transition_type: { type: "string", enum: ["square_to_round", "rect_to_round", "eccentric_cone", "none"], description: "For shape transition only; otherwise none" },
+          rect_length_mm: { ...num, description: "Transition: square/rectangle end, X size" },
+          rect_width_mm: { ...num, description: "Transition: square/rectangle end, Y size" },
+          offset_x_mm: { ...num, description: "Transition / eccentric cone: top (round) centre offset from the bottom centre, X (to the right in the front view). 0 if centred" },
+          offset_y_mm: { ...num, description: "Same, Y (towards the back). 0 if centred" },
           quantity: { type: "integer", description: "Quantity per assembly; 1 if not stated" },
           material: { type: ["string", "null"], description: "Material family, e.g. Mild steel, Stainless steel, Hardox, Bisalloy, Strenx, Aluminium, Titanium" },
           grade: { type: ["string", "null"], description: "Grade as written, e.g. 'Hardox 450', 'Bis 80', '316', 'AS/NZS 3678 Gr 350'" },
@@ -114,7 +119,7 @@ const DESCRIPTION_RULES = `There is no drawing: the customer has described the p
 - Use null for anything not stated and list it in warnings so the customer can fill it in. Never invent dimensions.
 - Name parts P1, P2… unless the description names them.`;
 
-const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. Put curved (rolled) SHS, RHS, CHS, angles and flat bars in rolled_sections, not in parts. Use "other" for anything else (straight sections, machined parts, fasteners) and describe it in notes.
+const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a transition (square-to-round, rectangle-to-round, or an eccentric/offset cone where the top centre is not over the bottom centre), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. For a transition the round end is the top (small_diameter_mm); give the square/rectangle sizes or, for an eccentric cone, the bottom diameter (large_diameter_mm), plus the height and the offset of the top centre. Put curved (rolled) SHS, RHS, CHS, angles and flat bars in rolled_sections, not in parts. Use "other" for anything else (straight sections, machined parts, fasteners) and describe it in notes.
 
 Rules:
 - Read only what the drawing shows. Use null for any value that is not on the drawing; never guess numbers.

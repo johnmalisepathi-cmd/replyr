@@ -52,6 +52,14 @@ export function partPolys(kind, dims, t, holes = []) {
     }
     return out;
   }
+  if (kind === "transition") {
+    const g = dims.gens;
+    for (let i = 0; i < g.length; i++) {
+      const h = g[(i + 1) % g.length];
+      out.push({ pts: [g[i][0], h[0], h[1], g[i][1]].filter((q, j, a) => j === 0 || q !== a[j - 1]) });
+    }
+    return out;
+  }
   if (kind === "bent") {
     const { outline } = bentProfile(dims);
     const W = dims.width;

@@ -21,7 +21,7 @@ export default function Outputs({ parts, sections, assemblies, setAssemblies, jo
   const count = (fn) => parts.filter(fn).length;
   const cats = [
     ["Flat cutting", count((p) => p.shape === "flat_plate"), "laser / plasma, no bending"],
-    ["Forming", count((p) => ["bent_plate", "cone", "cylinder"].includes(p.shape)), "press brake and plate rolling"],
+    ["Forming", count((p) => ["bent_plate", "cone", "cylinder", "transition"].includes(p.shape)), "press brake and plate rolling"],
     ["Section rolling", sections.length, "SHS, RHS, CHS, PFC, angles, flat bar"],
   ];
   const fileName = (ext) => `${(job.title || "VaradIQ job").replace(/[^\w.-]+/g, "_")}${job.rev ? `-Rev${job.rev}` : ""}.${ext}`;

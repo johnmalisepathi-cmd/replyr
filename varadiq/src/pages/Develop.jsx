@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import FlatPattern from "../components/FlatPattern.jsx";
 import SignInBox from "../components/SignInBox.jsx";
 import { defaultK, develop, finish } from "../lib/develop/geometry.js";
+import { RECT_SEAMS } from "../lib/develop/transition.js";
 import { BASIS_LABEL, MATERIALS, findGrade, matchMaterial, minRadius } from "../lib/develop/materials.js";
 import { toDXF, toPDF } from "../lib/develop/exports.js";
 import HolesEditor from "../components/HolesEditor.jsx";
@@ -12,10 +13,11 @@ import SendForQuote from "../components/SendForQuote.jsx";
 
 const Viewer3D = lazy(() => import("../components/Viewer3D.jsx"));
 
-const SHAPES = { cone: "Cone", cylinder: "Cylinder / shell", flat_plate: "Flat plate", bent_plate: "Bent plate" };
+const SHAPES = { cone: "Cone", transition: "Transition / eccentric cone", cylinder: "Cylinder / shell", flat_plate: "Flat plate", bent_plate: "Bent plate" };
 // Parts are worked through in groups: all cones first, then rolled shells, bent and flat plates.
 const GROUPS = [
   ["cone", "Cones", "Develop, split into segments, add green"],
+  ["transition", "Transitions & eccentric cones", "Square / rectangle to round, offset cones, etch lines"],
   ["cylinder", "Plate rolling (shells)", "Strakes, segments, bevels"],
   ["bent_plate", "Bending (press brake)", "Flat pattern, bend direction, holes"],
   ["flat_plate", "Laser only (flat)", "Straight to laser: holes, green"],
@@ -36,6 +38,14 @@ function blankPart(shape = "cone") {
     basis: "mean",
     dLarge: 1200,
     dSmall: 600,
+    bottom: "rect",
+    rectL: 1200,
+    rectW: 1200,
+    offsetX: 0,
+    offsetY: 0,
+    seam: "side1",
+    seamDeg: 0,
+    etchN: 6,
     height: 800,
     diameter: 1000,
     length: shape === "bent_plate" ? 1000 : 1200,
@@ -86,6 +96,16 @@ function fromDrawing(p, assy) {
     notes: p.notes || "",
     confidence: p.confidence,
     otherShape: p.shape === "other",
+    ...(shape === "transition"
+      ? {
+          bottom: p.transition_type === "eccentric_cone" ? "round" : "rect",
+          rectL: v(p.rect_length_mm, ""),
+          rectW: v(p.rect_width_mm, v(p.rect_length_mm, "")),
+          offsetX: v(p.offset_x_mm, 0),
+          offsetY: v(p.offset_y_mm, 0),
+          seamDeg: Math.round(((Math.atan2(-(p.offset_y_mm || 0), -(p.offset_x_mm || 0)) * 180) / Math.PI + 360) % 360),
+        }
+      : {}),
   };
 }
 
@@ -343,7 +363,7 @@ function PartEditor({ part, update, remove }) {
     try {
       const dev = develop({ ...part, insideRadius: R, k: K });
       const green = part.greenAll ? Object.fromEntries(dev.pieces.map((_, i) => [i, part.green[0] || {}])) : part.green;
-      return { dev, pieces: finish(dev, green, t, density, part.shape === "cone" ? [] : part.holes) };
+      return { dev, pieces: finish(dev, green, t, density, ["cone", "transition"].includes(part.shape) ? [] : part.holes) };
     } catch (e) {
       return { error: e.message };
     }
@@ -354,9 +374,9 @@ function PartEditor({ part, update, remove }) {
   const edgeObj = pc?.edges.find((e) => e.id === edge);
   const setGreen = (mm) => update({ green: { ...part.green, [pieceIdx]: { ...(part.green[pieceIdx] || {}), [edge]: mm } } });
   const totalWeight = result.pieces ? result.pieces.reduce((s, p) => s + p.weight, 0) * (Number(part.qty) || 1) : 0;
-  const info = { assy: part.assy, part: part.name, desc: part.desc, grade: part.grade, thickness: t, qty: part.qty, bevels: part.bevels, ga: result.dev ? { kind: result.dev.kind, dims: result.dev.dims, t, segments: Number(part.segments) || 1, holes: part.shape === "cone" ? [] : part.holes } : null };
+  const info = { assy: part.assy, part: part.name, desc: part.desc, grade: part.grade, thickness: t, qty: part.qty, bevels: part.bevels, ga: result.dev ? { kind: result.dev.kind, dims: result.dev.dims, t, segments: Number(part.segments) || 1, holes: ["cone", "transition"].includes(part.shape) ? [] : part.holes } : null };
   const fileBase = `${[part.assy, part.name].filter(Boolean).join("-")}-${part.grade}-${t}mm`.replace(/[^\w.-]+/g, "_");
-  const rolled = part.shape === "cone" || part.shape === "cylinder";
+  const rolled = ["cone", "cylinder", "transition"].includes(part.shape);
   const bevel = part.bevels?.[edge] || { angle: 0, land: 2, side: "outside" };
   const setBevel = (patch) => update({ bevels: { ...part.bevels, [edge]: { ...bevel, ...patch } } });
 
@@ -424,6 +444,71 @@ function PartEditor({ part, update, remove }) {
           </div>
         )}
 
+        {part.shape === "transition" && (
+          <div className="mt-3 space-y-3">
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Transition type">
+              {[["rect", "Square / rectangle to round"], ["round", "Eccentric (offset) cone"]].map(([k, v]) => (
+                <button key={k} role="radio" aria-checked={(part.bottom || "rect") === k} onClick={() => { update({ bottom: k }); setPiece(0); }} className={`rounded-lg border px-3 py-1.5 text-sm ${(part.bottom || "rect") === k ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{v}</button>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-4">
+              {part.bottom === "round" ? (
+                <L label="Bottom diameter"><input type="number" className="input" value={part.dLarge} onChange={set("dLarge")} /></L>
+              ) : (
+                <>
+                  <L label="Bottom length (X)"><input type="number" className="input" value={part.rectL} onChange={set("rectL")} /></L>
+                  <L label="Bottom width (Y)"><input type="number" className="input" value={part.rectW} onChange={set("rectW")} /></L>
+                </>
+              )}
+              <L label="Top (round) diameter"><input type="number" className="input" value={part.dSmall} onChange={set("dSmall")} /></L>
+              <L label="Height"><input type="number" className="input" value={part.height} onChange={set("height")} /></L>
+              <L label="Top centre offset X (→ right)"><input type="number" className="input" value={part.offsetX} onChange={set("offsetX")} /></L>
+              <L label="Top centre offset Y (→ back)"><input type="number" className="input" value={part.offsetY} onChange={set("offsetY")} /></L>
+              <L label="Sizes are">
+                <select className={`input ${part.basisUnknown ? "ring-2 ring-amber-400" : ""}`} value={part.basis} onChange={(e) => update({ basis: e.target.value, basisUnknown: false })}>
+                  <option value="inside">Inside</option>
+                  <option value="mean">Mean (centre of plate)</option>
+                  <option value="outside">Outside</option>
+                </select>
+              </L>
+              <L label={`Etch lines per ${part.bottom === "round" ? "quarter" : "corner"}`}>
+                <select className="input" value={part.etchN} onChange={set("etchN")}>
+                  {[3, 4, 5, 6, 8, 10, 12].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </L>
+            </div>
+            <div>
+              <p className="label">Seam position (you choose)</p>
+              {part.bottom === "round" ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(() => {
+                    const ox = Number(part.offsetX) || 0;
+                    const oy = Number(part.offsetY) || 0;
+                    const a = (x, y) => Math.round(((Math.atan2(y, x) * 180) / Math.PI + 360) % 360);
+                    const opts = [...(ox || oy ? [["Long side", a(-ox, -oy)], ["Short side", a(ox, oy)]] : []), ["Front", 270], ["Right", 0], ["Back", 90], ["Left", 180]];
+                    return opts.map(([k, v]) => (
+                      <button key={k} onClick={() => update({ seamDeg: v })} className={`rounded-lg border px-3 py-1.5 text-sm ${Number(part.seamDeg) === v ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{k}</button>
+                    ));
+                  })()}
+                  <label className="ml-2 text-sm">or angle <input type="number" className="input ml-1 inline-block w-24" value={part.seamDeg} onChange={set("seamDeg")} aria-label="Seam angle in degrees" />°</label>
+                </div>
+              ) : (
+                <select className="input max-w-sm" value={part.seam} onChange={set("seam")} aria-label="Seam position">
+                  {RECT_SEAMS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              )}
+            </div>
+            <div>
+              <p className="label">Split into segments</p>
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 2, 3, 4].map((n) => (
+                  <button key={n} onClick={() => { update({ segments: n }); setPiece(0); }} className={`rounded-lg border px-3 py-1.5 text-sm ${Number(part.segments) === n ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{n === 1 ? "One piece" : `${n} pieces`}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {part.shape === "flat_plate" && (
           <div className="mt-3 grid gap-3 sm:grid-cols-4">
             <L label="Length"><input type="number" className="input" value={part.length} onChange={set("length")} /></L>
@@ -479,7 +564,7 @@ function PartEditor({ part, update, remove }) {
         {part.notes && !part.otherShape && <p className="mt-3 text-xs text-slate-500">Drawing notes: {part.notes}</p>}
       </div>
 
-      {part.shape !== "cone" && <HolesEditor holes={part.holes} onChange={(holes) => update({ holes })} note={part.shape === "cylinder" && Number(part.segments) > 1 ? "Holes are placed on one-piece shells only." : ""} />}
+      {!["cone", "transition"].includes(part.shape) && <HolesEditor holes={part.holes} onChange={(holes) => update({ holes })} note={part.shape === "cylinder" && Number(part.segments) > 1 ? "Holes are placed on one-piece shells only." : ""} />}
 
       {result.error ? (
         <p className="card p-5 text-sm text-red-700" role="alert">{result.error}</p>

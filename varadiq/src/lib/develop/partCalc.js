@@ -11,6 +11,6 @@ export function calcPart(part) {
   const K = part.k === "" ? defaultK(R || 1, t || 1) : Number(part.k);
   const dev = develop({ ...part, insideRadius: R, k: K });
   const green = part.greenAll ? Object.fromEntries(dev.pieces.map((_, i) => [i, part.green[0] || {}])) : part.green;
-  const pieces = finish(dev, green, t, density, part.shape === "cone" ? [] : part.holes);
+  const pieces = finish(dev, green, t, density, ["cone", "transition"].includes(part.shape) ? [] : part.holes);
   return { dev, pieces, t, R, K, kgEach: pieces.reduce((s, p) => s + p.weight, 0), env: envelope(dev.kind, dev.dims, t) };
 }

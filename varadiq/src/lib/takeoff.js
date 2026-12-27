@@ -16,8 +16,8 @@ const SHEET_DIMS = [[2400, 1200], [3000, 1500], [6000, 1800], [8000, 2400]];
 const USE = 0.75; // typical nesting yield used for the sheet estimate
 const n1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
 const n3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
-const KIND = { cone: "Cone", cylinder: "Rolled shell", bent: "Bent plate", plate: "Flat plate", section: "Rolled section" };
-const PROCESS = { cone: "Plate rolling", cylinder: "Plate rolling", bent: "Press brake" };
+const KIND = { transition: "Transition", cone: "Cone", cylinder: "Rolled shell", bent: "Bent plate", plate: "Flat plate", section: "Rolled section" };
+const PROCESS = { transition: "Press brake (etch lines)", cone: "Plate rolling", cylinder: "Plate rolling", bent: "Press brake" };
 
 /** Parts with each quantity multiplied by its assembly quantity (qty is per assembly). */
 export function perJob(list, assemblies) {
@@ -81,7 +81,7 @@ export async function takeoffWorkbook(job, assemblies, lines) {
   wb.creator = "VaradIQ";
   wb.created = new Date();
   const flat = lines.filter((l) => l.kind === "plate");
-  const form = lines.filter((l) => ["bent", "cone", "cylinder"].includes(l.kind));
+  const form = lines.filter((l) => ["bent", "cone", "cylinder", "transition"].includes(l.kind));
   const rolled = lines.filter((l) => l.kind === "section");
   const kg = (l) => (Number(l.kg_each) || 0) * (Number(l.qty) || 1);
   const sum = (arr, f) => arr.reduce((s, l) => s + f(l), 0);
@@ -135,8 +135,8 @@ export async function takeoffWorkbook(job, assemblies, lines) {
 
   // ---------- 3 Forming ----------
   const fm = sheet(wb, "3 Forming", "3 · Forming parts (press brake and plate rolling)", "Flat pattern sizes include bend allowance (K-factor) and green. Bend lines are marked UP / DOWN on the PDF and DXF.");
-  table(fm, 4, [["Assy", 10], ["Mark", 16], ["Type", 13], ["Process", 13], ["Material / grade", 22], ["Thk (mm)", 9, "0.0"], ["Qty / assy", 9, "0"], ["Total qty", 9, "0"], ["Finished size", 30], ["Flat pattern (mm)", 24], ["Segments", 9, "0"], ["Bends", 7, "0"], ["Inside R (mm)", 10], ["K", 7], ["Bend lines", 34], ["Weld bevels", 18], ["Symmetrical", 11], ["Kg each", 10, "#,##0.0"], ["Kg total", 11, "#,##0.0"], ["Notes", 30]],
-    form.map((l) => { const d = l.details || {}; return [l.assy, l.mark, KIND[l.kind], PROCESS[l.kind], l.grade, l.thickness_mm, l.qty_per_assy, l.qty, d.form, l.blank, d.pieces, d.bends, d.radius_in ?? "-", d.k ?? "-", (d.bend_lines || []).join("; ") || "-", d.bevels_text || "-", d.symmetric === false ? "NO: see mark" : "Yes", n1(l.kg_each), n1(kg(l)), d.notes]; }),
+  table(fm, 4, [["Assy", 10], ["Mark", 16], ["Type", 13], ["Process", 13], ["Material / grade", 22], ["Thk (mm)", 9, "0.0"], ["Qty / assy", 9, "0"], ["Total qty", 9, "0"], ["Finished size", 30], ["Flat pattern (mm)", 24], ["Segments", 9, "0"], ["Bends / etch lines", 9, "0"], ["Inside R (mm)", 10], ["K", 7], ["Bend lines", 34], ["Weld bevels", 18], ["Symmetrical", 11], ["Kg each", 10, "#,##0.0"], ["Kg total", 11, "#,##0.0"], ["Notes", 30]],
+    form.map((l) => { const d = l.details || {}; return [l.assy, l.mark, KIND[l.kind], PROCESS[l.kind], l.grade, l.thickness_mm, l.qty_per_assy, l.qty, d.form, l.blank, d.pieces, d.etch_lines || d.bends, d.radius_in ?? "-", d.k ?? "-", (d.bend_lines || []).join("; ") || "-", d.bevels_text || "-", d.symmetric === false ? "NO: see mark" : "Yes", n1(l.kg_each), n1(kg(l)), d.notes]; }),
     { totals: [8, 19] });
 
   // ---------- 4 Section rolling ----------

@@ -210,10 +210,68 @@ function bentViews(dims, holes) {
   return { front, top, side, iso: isoV };
 }
 
+/** 2D convex hull (for silhouettes). */
+function hull2(points) {
+  const pts = [...points].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const cross = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const half = (list) => list.reduce((h, p) => {
+    while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop();
+    h.push(p);
+    return h;
+  }, []);
+  const lo = half(pts);
+  const up = half([...pts].reverse());
+  const h = [...lo.slice(0, -1), ...up.slice(0, -1)];
+  return [...h, h[0]];
+}
+
+/** Transition or eccentric cone. 3D points are [x, height, plan y]; plan y < 0 is the FRONT. */
+function transitionViews(dims, t) {
+  const gens = dims.gens;
+  const loopOf = (k) => gens.map((g) => g[k]).filter((q, i, a) => i === 0 || Math.hypot(q[0] - a[i - 1][0], q[2] - a[i - 1][2]) > 1e-6);
+  const bot = loopOf(0);
+  const top = loopOf(1);
+  const close = (pl) => [...pl, pl[0]];
+  const F = (q) => [q[0], q[1]]; // front: x across, height up
+  const T = (q) => [q[0], q[2]]; // top: x across, front at the bottom
+  const S = (q) => [q[2], q[1]]; // right side: front on the left
+  const H = dims.H;
+  const xs = bot.map((q) => q[0]);
+  const ys = bot.map((q) => q[2]);
+  const bx = [Math.min(...xs), Math.max(...xs)];
+  const by = [Math.min(...ys), Math.max(...ys)];
+  const corner = gens.filter((g, i) => g[0] === gens[(i + 1) % gens.length][0] || dims.sub === "round").filter((_, i, a) => dims.sub !== "round" || i % Math.max(1, Math.round(a.length / 16)) === 0);
+  const roundLbl = (d) => `Ø${fmt(d + t)} OD`;
+  const front = view(
+    [hull2([...bot, ...top].map(F))],
+    [],
+    corner.map((g) => [F(g[0]), F(g[1])]),
+    [
+      { a: [bx[0], 0], b: [bx[1], 0], side: "below", text: dims.sub === "round" ? roundLbl(dims.D1) : `${fmt(dims.L + t)} OUTSIDE` },
+      { a: [dims.ox - dims.d2 / 2, H], b: [dims.ox + dims.d2 / 2, H], side: "above", text: roundLbl(dims.d2) },
+      { a: [bx[1], 0], b: [bx[1], H], side: "right", text: fmt(H) },
+    ],
+  );
+  const topV = view(
+    [close(bot.map(T)), close(top.map(T))],
+    [],
+    [...corner.map((g) => [T(g[0]), T(g[1])]), ...(dims.cutGens || []).map((g) => [T(g[0]), T(g[1])])],
+    [
+      { a: [bx[1], by[0]], b: [bx[1], by[1]], side: "right", text: dims.sub === "round" ? roundLbl(dims.D1) : `${fmt(dims.W + t)} OUTSIDE` },
+      ...(dims.ox || dims.oy ? [{ kind: "note", at: [bx[0], by[1] + (by[1] - by[0]) * 0.1], text: `OFFSET X${fmt(dims.ox)} Y${fmt(dims.oy)}` }] : []),
+    ],
+  );
+  const side = view([hull2([...bot, ...top].map(S))], [], corner.map((g) => [S(g[0]), S(g[1])]), [{ a: [by[1], 0], b: [by[1], H], side: "right", text: fmt(H) }]);
+  const I = (q) => iso(q);
+  const isoV = view([close(bot.map(I)), close(top.map(I)), ...corner.map((g) => [I(g[0]), I(g[1])])]);
+  return { front, top: topV, side, iso: isoV };
+}
+
 /** All four views for a developed part. */
 export function gaViews(kind, dims, t, { segments = 1, holes = [] } = {}) {
   if (kind === "cone") return shellViews(dims.r1, dims.r2, dims.H, t, segments);
   if (kind === "cylinder") return shellViews(dims.D / 2, dims.D / 2, dims.H, t, segments);
   if (kind === "bent") return bentViews(dims, holes);
+  if (kind === "transition") return transitionViews(dims, t);
   return plateViews(dims.L, dims.W, t, holes);
 }

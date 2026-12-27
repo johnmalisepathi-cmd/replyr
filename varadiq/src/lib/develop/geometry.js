@@ -8,6 +8,8 @@
 // (extra allowance) to just that edge; the cut outline is the loop offset
 // outwards by each edge's green, and the nominal outline is kept for marking.
 
+import { developTransition } from "./transition.js";
+
 const TAU = Math.PI * 2;
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
@@ -21,11 +23,17 @@ const polar = (c, r, t) => [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)];
 // ---------- edges ----------
 const line = (id, a, b, label) => ({ kind: "line", id, a, b, label });
 const arc = (id, c, r, start, end, ccw, label) => ({ kind: "arc", id, c, r, start, end, ccw, label });
+// A free curve as a polyline (triangulated developments: transitions, eccentric cones).
+const poly = (id, pts, label) => ({ kind: "poly", id, pts, label });
+export const lineEdge = line;
+export const polyEdge = poly;
 
 export function edgeStart(e) {
+  if (e.kind === "poly") return e.pts[0];
   return e.kind === "line" ? e.a : polar(e.c, e.r, e.start);
 }
 export function edgeEnd(e) {
+  if (e.kind === "poly") return e.pts[e.pts.length - 1];
   return e.kind === "line" ? e.b : polar(e.c, e.r, e.end);
 }
 /** Sweep of an arc in radians (always positive). */
@@ -36,10 +44,12 @@ export function sweep(e) {
   return s;
 }
 export function edgeLength(e) {
+  if (e.kind === "poly") return e.pts.reduce((s, q, i) => (i ? s + dist(q, e.pts[i - 1]) : 0), 0);
   return e.kind === "line" ? dist(e.a, e.b) : e.r * sweep(e);
 }
 /** Points along an edge (for drawing, area and the 3D/PDF preview). */
 export function edgePoints(e, step = 4) {
+  if (e.kind === "poly") return e.pts;
   if (e.kind === "line") return [e.a, e.b];
   const sw = sweep(e);
   const n = Math.max(8, Math.ceil((e.r * sw) / step));
@@ -73,6 +83,26 @@ export function bbox(edges) {
 // Outward normal of a line in a CCW loop is to its right.
 function offsetEdge(e, g) {
   if (!g) return { ...e };
+  if (e.kind === "poly") {
+    // move each point out along the average of its neighbouring segment normals
+    const P = e.pts;
+    const nrm = (a, b) => {
+      const d = sub(b, a);
+      return mul([d[1], -d[0]], 1 / (len(d) || 1));
+    };
+    return {
+      ...e,
+      pts: P.map((q, i) => {
+        const n1 = i > 0 ? nrm(P[i - 1], q) : null;
+        const n2 = i < P.length - 1 ? nrm(q, P[i + 1]) : null;
+        let n = n1 && n2 ? add(n1, n2) : n1 || n2;
+        const l = len(n) || 1;
+        n = mul(n, 1 / l);
+        const c = n1 && n2 ? Math.max(0.5, n[0] * n1[0] + n[1] * n1[1]) : 1; // keep the offset distance on corners
+        return add(q, mul(n, g / c));
+      }),
+    };
+  }
   if (e.kind === "line") {
     const d = sub(e.b, e.a);
     const n = mul([d[1], -d[0]], 1 / len(d));
@@ -102,7 +132,10 @@ function lineCircle(l, c, r, near) {
   const pts = [(-B - s) / (2 * A), (-B + s) / (2 * A)].map((t) => add(l.a, mul(d, t)));
   return dist(pts[0], near) <= dist(pts[1], near) ? pts[0] : pts[1];
 }
+// The end segment of a polyline, as a line, for corner intersections.
+const endLine = (e, atEnd) => (e.kind !== "poly" ? e : atEnd ? { kind: "line", a: e.pts[e.pts.length - 2], b: e.pts[e.pts.length - 1] } : { kind: "line", a: e.pts[0], b: e.pts[1] });
 function meet(e1, e2, near) {
+  if (e1.kind === "poly" || e2.kind === "poly") return meet(endLine(e1, true), endLine(e2, false), near);
   if (e1.kind === "line" && e2.kind === "line") return lineLine(e1, e2) || near;
   if (e1.kind === "line") return lineCircle(e1, e2.c, e2.r, near) || near;
   if (e2.kind === "line") return lineCircle(e2, e1.c, e1.r, near) || near;
@@ -118,6 +151,7 @@ export function offsetLoop(edges, green = {}) {
     const a = verts[i];
     const b = verts[(i + 1) % n];
     if (e.kind === "line") return { ...e, a, b };
+    if (e.kind === "poly") return { ...e, pts: [a, ...e.pts.slice(1, -1), b] };
     return { ...e, start: Math.atan2(a[1] - e.c[1], a[0] - e.c[0]), end: Math.atan2(b[1] - e.c[1], b[0] - e.c[0]) };
   });
 }
@@ -274,6 +308,7 @@ export function developBent(p) {
 }
 
 export function develop(part) {
+  if (part.shape === "transition") return developTransition(part);
   if (part.shape === "cone") return developCone(part);
   if (part.shape === "cylinder") return developCylinder(part);
   if (part.shape === "bent_plate") return developBent(part);
@@ -329,7 +364,21 @@ export function symmetry(piece, kind) {
   const bendsMirror = (piece.bendLines || []).every((b) => (piece.bendLines || []).some((o) => near(o.x, W - b.x)));
   let vertical;
   let horizontal;
-  if (kind === "cone") {
+  if (kind === "transition") {
+    // Turned over about the vertical centre line, the outline must land on itself.
+    const pts = loopPoints(piece.edges, 20);
+    const cx = (piece.nominal.minX + piece.nominal.maxX) / 2;
+    const segDist = (q, a, b) => {
+      const d = sub(b, a);
+      const l2 = d[0] ** 2 + d[1] ** 2 || 1;
+      const k = Math.max(0, Math.min(1, ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / l2));
+      return dist(q, add(a, mul(d, k)));
+    };
+    const onLoop = (q) => pts.some((a, i) => segDist(q, a, pts[(i + 1) % pts.length]) < 1);
+    const fits = pts.every(([x, y]) => onLoop([2 * cx - x, y]));
+    vertical = fits && near(g("seamA"), g("seamB")) && holes.length === 0;
+    horizontal = false;
+  } else if (kind === "cone") {
     // A cone segment can only be turned over about its centre radial line.
     vertical = near(g("seamA"), g("seamB")) && holes.length === 0;
     horizontal = false;

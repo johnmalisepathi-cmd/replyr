@@ -59,8 +59,26 @@ function bentGeometry(dims, length) {
   return g;
 }
 
+/** Transition / eccentric cone: the ring of generators as a triangle mesh (both faces shown). */
+function transitionGeometry(dims) {
+  const g = dims.gens;
+  const pos = [];
+  const tri = (a, b, c) => pos.push(...a, ...b, ...c);
+  for (let i = 0; i < g.length; i++) {
+    const h = g[(i + 1) % g.length];
+    if (g[i][0] !== h[0]) tri(g[i][0], h[0], g[i][1]);
+    if (g[i][1] !== h[1]) tri(h[0], h[1], g[i][1]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  geo.center();
+  return geo;
+}
+
 export function geometryFor(part, dev) {
   const t = Number(part.thickness) || 1;
+  if (dev.kind === "transition") return transitionGeometry(dev.dims);
   if (dev.kind === "cone") return shellGeometry(dev.dims.r1, dev.dims.r2, dev.dims.H, t);
   if (dev.kind === "cylinder") return shellGeometry(dev.dims.D / 2, dev.dims.D / 2, dev.dims.H, t);
   if (dev.kind === "bent") return bentGeometry(dev.dims, dev.dims.width);
