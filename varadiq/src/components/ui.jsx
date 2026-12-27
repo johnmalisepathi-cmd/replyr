@@ -109,8 +109,9 @@ function MarketNav({ route, user, admin }) {
     <header className="sticky top-0 z-30 border-b border-white/10 bg-navy-950/90 backdrop-blur">
       <div className="section flex h-16 items-center justify-between gap-2">
         <Logo compact />
-        <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+        <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
           {link("/develop", "Develop")}
+          {user && link("/my-quotes", <><span className="sm:hidden">Quotes</span><span className="hidden sm:inline">My quotes</span></>)}
           {link("/suppliers", <><span className="sm:hidden">Workshops</span><span className="hidden sm:inline">For workshops</span></>)}
           {admin && link("/admin", "Admin")}
           {cloudEnabled && (
@@ -122,7 +123,7 @@ function MarketNav({ route, user, admin }) {
               {user ? (user.email || "?")[0].toUpperCase() : "Sign in"}
             </button>
           )}
-          <button onClick={() => go("/quote")} className="btn-primary ml-1 shrink-0 whitespace-nowrap px-3 py-2 text-sm sm:px-4">Get a quote</button>
+          <button onClick={() => go("/quote")} className={`btn-primary ml-1 shrink-0 whitespace-nowrap px-3 py-2 text-sm sm:inline-flex sm:px-4 ${user ? "hidden" : ""}`}><span className="sm:hidden">Quote</span><span className="hidden sm:inline">Get a quote</span></button>
         </nav>
       </div>
     </header>

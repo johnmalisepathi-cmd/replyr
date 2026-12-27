@@ -1,3 +1,4 @@
+import { go } from "../lib/router.js";
 import { useEffect, useState } from "react";
 import SignInBox from "../components/SignInBox.jsx";
 import { Field, Select } from "./Quote.jsx";
@@ -71,6 +72,7 @@ export default function Suppliers({ user }) {
                 ? existing.admin_note || "We can't add your workshop right now. Email hello@varadiq.com if you have questions."
                 : "Thanks! We'll check your details (usually within 2 business days) and may call to confirm your capabilities."}
           </p>
+          {existing.status === "verified" && <button onClick={() => go("/jobs")} className="btn-primary mt-3">Open jobs to quote →</button>}
           {saved && <p className="mt-2 text-sm font-medium text-emerald-700">✓ Saved</p>}
         </div>
       )}

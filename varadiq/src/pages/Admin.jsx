@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { PROCESSES, REQUEST_STATUS, SUPPLIER_STATUS, allRequests, allSuppliers, fileLink, fmtDate, fmtSize, isAdmin, matchSuppliers, setRequestStatus, setSupplierStatus } from "../lib/market.js";
 import SignInBox from "../components/SignInBox.jsx";
+import AdminRfqs from "../components/AdminRfqs.jsx";
 
 // VaradIQ's own view: every quote request and every workshop.
 export default function Admin({ user }) {
   const [allowed, setAllowed] = useState(null);
-  const [tab, setTab] = useState("requests");
+  const [tab, setTab] = useState("rfqs");
   const [requests, setRequests] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [note, setNote] = useState("");
@@ -50,13 +51,16 @@ export default function Admin({ user }) {
         <Stat n={suppliers.filter((s) => s.status === "verified").length} label="Verified workshops" />
         <Stat n={pending} label="Workshops to review" />
       </div>
-      <div className="mt-6 flex gap-2" role="tablist">
-        <Tab on={tab === "requests"} onClick={() => setTab("requests")}>Quote requests ({requests.length})</Tab>
+      <div className="mt-6 flex flex-wrap gap-2" role="tablist">
+        <Tab on={tab === "rfqs"} onClick={() => setTab("rfqs")}>Requests for quote</Tab>
+        <Tab on={tab === "requests"} onClick={() => setTab("requests")}>Simple quote requests ({requests.length})</Tab>
         <Tab on={tab === "suppliers"} onClick={() => setTab("suppliers")}>Workshops ({suppliers.length}){pending ? ` · ${pending} new` : ""}</Tab>
       </div>
       {note && <p className="mt-3 text-sm text-red-700" role="alert">{note}</p>}
 
-      {tab === "requests" ? (
+      {tab === "rfqs" ? (
+        <AdminRfqs suppliers={suppliers} />
+      ) : tab === "requests" ? (
         <ul className="mt-4 space-y-4">
           {requests.length === 0 && <li className="text-sm text-slate-500">No requests yet.</li>}
           {requests.map((r) => <RequestCard key={r.id} r={r} suppliers={suppliers} onSaved={(row) => setRequests(replace(requests, row))} />)}

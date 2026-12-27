@@ -7,6 +7,7 @@ import { toDXF, toPDF } from "../lib/develop/exports.js";
 import HolesEditor from "../components/HolesEditor.jsx";
 import SectionRolling, { sectionFromDrawing } from "../components/SectionRolling.jsx";
 import Dispatch from "../components/Dispatch.jsx";
+import SendForQuote from "../components/SendForQuote.jsx";
 
 const Viewer3D = lazy(() => import("../components/Viewer3D.jsx"));
 
@@ -114,6 +115,7 @@ export default function Develop({ user }) {
   const [warnings, setWarnings] = useState([]);
   const [tab, setTab] = useState("plate");
   const [sections, setSections] = useState([]);
+  const [rfqOpen, setRfqOpen] = useState(false);
   const file = useRef(null);
 
   const part = parts[sel];
@@ -161,6 +163,14 @@ export default function Develop({ user }) {
           add green, and download the flat pattern as DXF and PDF.
         </p>
       </div>
+
+      {(parts.length > 0 || sections.length > 0) && (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3">
+          <p className="text-sm text-slate-700"><b>Ready to get prices?</b> Send these parts to verified workshops. Your name stays private; you compare offers and choose.</p>
+          <button onClick={() => setRfqOpen(true)} className="btn-primary">Send for quote</button>
+        </div>
+      )}
+      {rfqOpen && <SendForQuote user={user} parts={parts} sections={sections} onClose={() => setRfqOpen(false)} />}
 
       <div className="mt-6 flex gap-2 border-b border-slate-200" role="tablist">
         {[["plate", `Plate parts${parts.length ? ` (${parts.length})` : ""}`], ["sections", `Section rolling${sections.length ? ` (${sections.length})` : ""}`], ["dispatch", "Dispatch"]].map(([k, v]) => (

@@ -38,7 +38,7 @@ function autoItems(parts, sections) {
       const vs = o.outer.map((q) => q[1]);
       const env = rolledEnvelope(r, Math.max(...vs) - Math.min(...vs));
       const pcs = Math.round(r.totalMass / (r.massEach || 1)) || r.pieces;
-      out.push({ id: `s${x.id}`, mark: [x.assy, x.name].filter(Boolean).join("-") || x.name, desc: `${sizeLabel(x.type, x.size)} ${x.type} rolled R${x.radius}${r.pieces > 1 ? ` (${r.pieces} pieces each)` : ""}`, L: env.L, W: env.W, H: env.H, kg: r.massEach, qty: pcs, auto: true });
+      out.push({ id: `s${x.id}`, mark: [x.assy, x.name].filter(Boolean).join("-") || x.name, desc: `${sizeLabel(x.type, x.size)} rolled R${x.radius}${r.pieces > 1 ? ` (${r.pieces} pieces each)` : ""}`, L: env.L, W: env.W, H: env.H, kg: r.massEach, qty: pcs, auto: true });
     } catch {
       /* skip */
     }
