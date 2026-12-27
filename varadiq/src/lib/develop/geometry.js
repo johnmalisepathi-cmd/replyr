@@ -269,7 +269,7 @@ export function developBent(p) {
       ["Bends", `${bends.length} × R${R} (K ${K})`],
       ...bends.map((b, i) => [`Bend ${i + 1}`, `${(180 - deg(b.beta)).toFixed(0)}° · allowance ${b.ba.toFixed(2)} mm`]),
     ],
-    dims: { flatLength, width, bends, flats, T, R },
+    dims: { flatLength, width, bends, flats, T, R, legs },
   };
 }
 

@@ -19,16 +19,21 @@ export function bentProfile(dims) {
   let dir = 0;
   const mid = [[0, 0]];
   const tan = [0];
+  const segs = [];
+  const arcs = [];
   flats.forEach((f, i) => {
+    const a = [x, y];
     x += Math.cos(dir) * f;
     y += Math.sin(dir) * f;
     mid.push([x, y]);
+    segs.push({ a, b: [x, y], dir });
     tan.push(mid.length - 1);
     if (i >= bends.length) return;
     const sgn = bends[i].up ? 1 : -1;
     const cx = x - Math.sin(dir) * rc * sgn;
     const cy = y + Math.cos(dir) * rc * sgn;
     const a0 = dir - (sgn * Math.PI) / 2;
+    arcs.push({ c: [cx, cy], sgn, beta: bends[i].beta, mid: [cx + Math.cos(a0 + (sgn * bends[i].beta) / 2) * rc, cy + Math.sin(a0 + (sgn * bends[i].beta) / 2) * rc] });
     for (let k = 1; k <= 12; k++) {
       const a = a0 + (sgn * bends[i].beta * k) / 12;
       mid.push([cx + Math.cos(a) * rc, cy + Math.sin(a) * rc]);
@@ -50,7 +55,7 @@ export function bentProfile(dims) {
   const right = side(-T / 2);
   const outline = [...left, ...[...right].reverse(), left[0]];
   const tangents = [...new Set(tan)].flatMap((i) => [left[i], right[i]]);
-  return { outline, tangents, left, right };
+  return { outline, tangents, left, right, segs, arcs };
 }
 
 const ext = (pls) => {
@@ -103,25 +108,100 @@ function shellViews(r1, r2, H, t, segments) {
 function plateViews(L, W, t, holes) {
   const holeLines = (holes || []).filter((h) => Number(h.d) > 0).map((h) => holeEdges(h, Number(h.x), Number(h.y)).flatMap((e) => edgePoints(e, 2)));
   const front = view([rect(0, 0, L, t)], [], [], [{ a: [0, 0], b: [L, 0], side: "below", text: fmt(L) }, { a: [L, 0], b: [L, t], side: "right", text: `${fmt(t)} THK` }]);
-  const top = view([rect(0, 0, L, W), ...holeLines], [], [], [{ a: [L, 0], b: [L, W], side: "right", text: fmt(W) }]);
+  const hs = (holes || []).filter((h) => Number(h.d) > 0);
+  const top = view([rect(0, 0, L, W), ...holeLines], [], [], [{ a: [L, 0], b: [L, W], side: "right", text: fmt(W) }, ...hs.map((h) => ({ kind: "note", at: [Number(h.x) + Number(h.d) * 0.7, Number(h.y) + Number(h.d) * 0.7], text: h.id, tone: "red" }))]);
   const side = view([rect(0, 0, W, t)], [], [], [{ a: [0, 0], b: [W, 0], side: "below", text: fmt(W) }]);
   const box = [[0, 0, 0], [L, 0, 0], [L, 0, W], [0, 0, W], [0, t, 0], [L, t, 0], [L, t, W], [0, t, W]].map(iso);
   const e = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
   return { front, top, side, iso: view(e.map(([a, b2]) => [box[a], box[b2]])) };
 }
 
-function bentViews(dims) {
-  const { outline, tangents } = bentProfile(dims);
+/** Leg dimensions (to the outside mould lines), bend angles and radius for a bent profile. */
+function bentDims(dims, prof, size) {
+  const { T, R, bends, legs } = dims;
+  const { segs, arcs } = prof;
+  const nL = (d) => [-Math.sin(d), Math.cos(d)];
+  const add = (p, v, k = 1) => [p[0] + v[0] * k, p[1] + v[1] * k];
+  const sharp = (j) => {
+    const off = -arcs[j].sgn * (T / 2);
+    const p1 = add(segs[j].a, nL(segs[j].dir), off);
+    const p2 = add(segs[j + 1].a, nL(segs[j + 1].dir), off);
+    const d1 = [Math.cos(segs[j].dir), Math.sin(segs[j].dir)];
+    const d2 = [Math.cos(segs[j + 1].dir), Math.sin(segs[j + 1].dir)];
+    const den = d1[0] * d2[1] - d1[1] * d2[0];
+    if (Math.abs(den) < 1e-6) return add(segs[j].b, nL(segs[j].dir), off);
+    const t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den;
+    return add(p1, d1, t);
+  };
+  const gap = Math.max(12, size * 0.09);
+  const out = [];
+  segs.forEach((sg, i) => {
+    const k = i < arcs.length ? i : i - 1;
+    const off = -arcs[k].sgn * (T / 2);
+    const n = nL(sg.dir);
+    const S = i === 0 ? add(sg.a, n, off) : sharp(i - 1);
+    const Eend = i === segs.length - 1 ? add(sg.b, n, off) : sharp(i);
+    const d = [Math.cos(sg.dir), Math.sin(sg.dir)];
+    const len = (Eend[0] - S[0]) * d[0] + (Eend[1] - S[1]) * d[1];
+    const outN = [n[0] * Math.sign(off), n[1] * Math.sign(off)];
+    out.push({ kind: "aligned", a: S, b: Eend, dir: d, n: outN, gap: gap * (1 + (i % 2) * 0.0), text: fmt(len) });
+  });
+  arcs.forEach((ac, j) => {
+    const inc = 180 - (bends[j].beta * 180) / Math.PI;
+    const toMid = [ac.mid[0] - ac.c[0], ac.mid[1] - ac.c[1]];
+    const l = Math.hypot(...toMid) || 1;
+    const u = [toMid[0] / l, toMid[1] / l];
+    const r0 = R + T + gap * 0.5;
+    const at = [ac.c[0] + u[0] * r0, ac.c[1] + u[1] * r0];
+    out.push({ kind: "note", at, dir: u, text: `${fmt(inc)}°${j === 0 ? ` · R${fmt(R)} INSIDE` : ""}` });
+  });
+  return out;
+}
+
+/** Holes of a bent part, mapped from the flat pattern onto the flat they sit on. */
+function bentHoles(dims, prof, holes) {
+  const top = [];
+  const side = [];
+  const notes = { top: [], side: [] };
+  let start = 0;
+  const spans = dims.flats.map((f, i) => {
+    const sp = { s0: start, s1: start + f, seg: prof.segs[i] };
+    start += f + (dims.bends[i]?.ba || 0);
+    return sp;
+  });
+  (holes || []).filter((h) => Number(h.d) > 0).forEach((h) => {
+    const sp = spans.find((q) => Number(h.x) >= q.s0 - 1e-6 && Number(h.x) <= q.s1 + 1e-6);
+    if (!sp) return;
+    const d = [Math.cos(sp.seg.dir), Math.sin(sp.seg.dir)];
+    const pts = holeEdges(h, Number(h.x), Number(h.y)).flatMap((e) => edgePoints(e, 2)).map(([fx, fy]) => {
+      const sLoc = fx - sp.s0;
+      return [sp.seg.a[0] + d[0] * sLoc, sp.seg.a[1] + d[1] * sLoc, fy];
+    });
+    const c = [sp.seg.a[0] + d[0] * (Number(h.x) - sp.s0), sp.seg.a[1] + d[1] * (Number(h.x) - sp.s0), Number(h.y)];
+    if (Math.abs(d[0]) > 0.2) {
+      top.push(pts.map((p) => [p[0], p[2]]));
+      notes.top.push({ kind: "note", at: [c[0] + Number(h.d) * 0.7, c[2] + Number(h.d) * 0.7], text: h.id, tone: "red" });
+    }
+    if (Math.abs(d[1]) > 0.2) {
+      side.push(pts.map((p) => [p[2], p[1]]));
+      notes.side.push({ kind: "note", at: [c[2] + Number(h.d) * 0.7, c[1] + Number(h.d) * 0.7], text: h.id, tone: "red" });
+    }
+  });
+  return { top, side, notes };
+}
+
+function bentViews(dims, holes) {
+  const prof = bentProfile(dims);
+  const { outline, tangents } = prof;
   const W = dims.width;
   const bx = ext([outline]);
+  const size = Math.max(bx.maxX - bx.minX, bx.maxY - bx.minY);
   const xs = [...new Set(tangents.map((p) => Math.round(p[0] * 10) / 10))].filter((x) => x > bx.minX + 0.05 && x < bx.maxX - 0.05);
   const ys = [...new Set(tangents.map((p) => Math.round(p[1] * 10) / 10))].filter((y) => y > bx.minY + 0.05 && y < bx.maxY - 0.05);
-  const front = view([outline], [], [], [
-    { a: [bx.minX, bx.minY], b: [bx.maxX, bx.minY], side: "below", text: fmt(bx.maxX - bx.minX) },
-    { a: [bx.maxX, bx.minY], b: [bx.maxX, bx.maxY], side: "right", text: fmt(bx.maxY - bx.minY) },
-  ]);
-  const top = view([rect(bx.minX, 0, bx.maxX, W)], [], xs.map((x) => [[x, 0], [x, W]]), [{ a: [bx.maxX, 0], b: [bx.maxX, W], side: "right", text: fmt(W) }]);
-  const side = view([rect(0, bx.minY, W, bx.maxY)], [], ys.map((y) => [[0, y], [W, y]]), []);
+  const hv = bentHoles(dims, prof, holes);
+  const front = view([outline], [], [], bentDims(dims, prof, size));
+  const top = view([rect(bx.minX, 0, bx.maxX, W), ...hv.top], [], xs.map((x) => [[x, 0], [x, W]]), [{ a: [bx.maxX, 0], b: [bx.maxX, W], side: "right", text: fmt(W) }, ...hv.notes.top]);
+  const side = view([rect(0, bx.minY, W, bx.maxY), ...hv.side], [], ys.map((y) => [[0, y], [W, y]]), [{ a: [0, bx.minY], b: [W, bx.minY], side: "below", text: fmt(W) }, ...hv.notes.side]);
   const isoV = view([
     outline.map(([x, y]) => iso([x, y, 0])),
     outline.map(([x, y]) => iso([x, y, W])),
@@ -134,6 +214,6 @@ function bentViews(dims) {
 export function gaViews(kind, dims, t, { segments = 1, holes = [] } = {}) {
   if (kind === "cone") return shellViews(dims.r1, dims.r2, dims.H, t, segments);
   if (kind === "cylinder") return shellViews(dims.D / 2, dims.D / 2, dims.H, t, segments);
-  if (kind === "bent") return bentViews(dims);
+  if (kind === "bent") return bentViews(dims, holes);
   return plateViews(dims.L, dims.W, t, holes);
 }
