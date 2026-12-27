@@ -52,8 +52,7 @@ export function takeoffSummary(drawings) {
   if (out.parts) out.stages.add("cutting");
   if (out.bent.length) out.stages.add("bending");
   if (out.rolled.length || out.sections.length) out.stages.add("rolling");
-  const truck = TRUCKS.filter((t) => t.id !== "drop" && t.id !== "ext").find((t) => t.payload >= out.kg * 1.05);
-  out.truck = out.kg ? `${truck ? truck.name : "more than one truck"} (by weight; check sizes in Develop → Dispatch)` : "";
+  out.truck = truckByWeight(out.kg);
   return {
     parts: out.parts,
     kg: Math.round(out.kg * 10) / 10,
@@ -65,4 +64,11 @@ export function takeoffSummary(drawings) {
     truck: out.truck,
     stages: [...out.stages],
   };
+}
+
+/** Smallest truck that carries this weight (with 5% spare), as a sentence. */
+export function truckByWeight(kg) {
+  if (!kg) return "";
+  const truck = TRUCKS.filter((t) => t.id !== "drop" && t.id !== "ext").find((t) => t.payload >= kg * 1.05);
+  return `${truck ? truck.name : "more than one truck"} (by weight; check sizes in Develop → Dispatch)`;
 }

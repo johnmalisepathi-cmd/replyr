@@ -1,4 +1,5 @@
 import { supabase } from "./cloud.js";
+import { truckByWeight } from "./plannerTakeoff.js";
 
 // The whole-job planner: every job from the first email to delivery.
 // A job has the stages it needs (cutting, bending, rolling, fabrication,
@@ -308,4 +309,74 @@ export async function saveSuppliers(where, list, removed = []) {
     if (removed.length) await supabase.from("planner_suppliers").delete().in("id", removed);
     if (list.length) await supabase.from("planner_suppliers").upsert(list.map((s) => ({ id: s.id, data: s })));
   } else lsSet(LS_SUP, list);
+}
+
+// ---------- jobs won on VaradIQ ----------
+// A workshop's accepted VaradIQ quotes come into its planner by themselves,
+// once each (the planner job's id is the VaradIQ request's id).
+
+const FROM_PROCESS = [
+  [/cut|laser|plasma|waterjet/i, "cutting"],
+  [/brake|bend|fold/i, "bending"],
+  [/roll/i, "rolling"],
+  [/weld|fabricat|assembl|machin|drill|turn/i, "fabrication"],
+  [/powder|paint|coat/i, "painting"],
+  [/galv/i, "galvanising"],
+];
+
+/** Planner stages for VaradIQ process names, e.g. "Press brake bending" → bending. */
+export function stagesForProcesses(list) {
+  const out = new Set();
+  (list || []).forEach((p) => FROM_PROCESS.forEach(([re, k]) => re.test(p) && out.add(k)));
+  return out;
+}
+
+/** Adds n working days (Mon–Fri) to a date. */
+function addWorkingDays(from, n) {
+  const d = new Date(from);
+  let left = Math.max(0, Math.round(n || 0));
+  while (left > 0) {
+    d.setDate(d.getDate() + 1);
+    if (d.getDay() !== 0 && d.getDay() !== 6) left--;
+  }
+  return d.toISOString().slice(0, 10);
+}
+
+/** A planner job from a won VaradIQ job (one row of supplier_jobs()). */
+export function jobFromWin(r, jobs = []) {
+  const q = r.my_quote || {};
+  const j = blankJob(jobs);
+  const parts = r.parts || [];
+  const kg = Number(r.total_kg) || parts.reduce((s, p) => s + (Number(p.kg_each) || 0) * (Number(p.qty) || 0), 0);
+  const keys = stagesForProcesses([...(r.processes || []), ...parts.flatMap((p) => p.processes || [])]);
+  if (r.delivery_suburb) keys.add("transport");
+  STAGE_KEYS.forEach((k) => keys.has(k) && (j.stages[k] = { ...j.stages[k], needed: true, inHouse: k !== "transport" }));
+  const money = (v) => `$${Number(v || 0).toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return {
+    ...j,
+    id: r.id,
+    title: [r.title, r.assy && !String(r.title).includes(r.assy) ? r.assy : ""].filter(Boolean).join(" "),
+    customer: "VaradIQ",
+    customerRef: r.ref,
+    po: r.ref,
+    dueDate: r.needed_by || addWorkingDays(new Date(), q.lead_days),
+    deliveryAddress: [r.delivery_suburb, r.delivery_state].filter(Boolean).join(" "),
+    status: "won",
+    notes: r.notes || "",
+    parts: parts.map((p) => ({ mark: p.mark || "", description: p.description || "", material: [p.material, p.grade].filter(Boolean).join(" "), thickness: p.thickness_mm, qty: p.qty, kgEach: p.kg_each, processes: p.processes || [] })),
+    takeoff: { parts: parts.reduce((s, p) => s + (Number(p.qty) || 0), 0), kg: Math.round(kg * 10) / 10, paintM2: null, flat: 0, bending: "", rolling: "", other: 0, truck: truckByWeight(kg), stages: [...keys] },
+    quote: { ownCost: "", marginPct: "", sentAt: "", total: "" },
+    varadiq: { rfqId: r.id, ref: r.ref, quoteId: q.id || "", price: q.total ?? null, leadDays: q.lead_days ?? null, addedAt: new Date().toISOString() },
+    log: [{ at: new Date().toISOString(), by: "VaradIQ", text: `Won on VaradIQ: ${r.ref}, ${money(q.total)} ex GST, ${q.lead_days ?? "?"} working days` }],
+  };
+}
+
+/** New planner jobs for VaradIQ wins not in the planner yet (removed ones stay removed). */
+export function newWins(supplierJobs, jobs) {
+  const have = new Set(jobs.map((j) => j.varadiq?.rfqId || j.id));
+  const out = [];
+  (supplierJobs || [])
+    .filter((r) => r.my_quote?.status === "accepted" && !have.has(r.id))
+    .forEach((r) => out.push(jobFromWin(r, [...jobs, ...out])));
+  return out;
 }

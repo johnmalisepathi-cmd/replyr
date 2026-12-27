@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { go } from "../lib/router.js";
 import { cloudEnabled } from "../lib/cloud.js";
-import { PHASES, STAGES, STATUS, STATUS_LABEL, blankJob, customerDraft, daysLeft, deleteJob, diffOf, isOverdue, jobFromEmail, loadAll, mailto, phaseOf, progressOf, quoteOf, saveJob, saveSuppliers, supplierDraft, uid, updateFromEmail, clearBrowser } from "../lib/planner.js";
+import { PHASES, STAGES, STATUS, STATUS_LABEL, blankJob, customerDraft, daysLeft, deleteJob, diffOf, isOverdue, jobFromEmail, loadAll, mailto, phaseOf, progressOf, quoteOf, saveJob, saveSuppliers, supplierDraft, uid, updateFromEmail, clearBrowser, newWins } from "../lib/planner.js";
 import { fromText, isPdf, isStep, readEmailFile } from "../lib/emailFile.js";
 import { takeoffSummary } from "../lib/plannerTakeoff.js";
 import RollieBot from "../components/RollieBot.jsx";
 import { aiPost, AI_LIMIT_ERR } from "../lib/aiFetch.js";
+import { supplierJobs } from "../lib/rfq.js";
 
 // Whole-job planner: every job from the first email to delivery. Drop an email
 // and Rollie (the AI) reads it, splits the job into the stages it needs and
@@ -86,6 +87,7 @@ export default function Planner({ user }) {
   const [openId, setOpenId] = useState(null);
   const [supOpen, setSupOpen] = useState(false);
   const [showLost, setShowLost] = useState(false);
+  const [wonNote, setWonNote] = useState("");
   const timers = useRef({});
   const jobsRef = useRef([]);
   jobsRef.current = jobs || [];
@@ -93,11 +95,26 @@ export default function Planner({ user }) {
   useEffect(() => {
     let live = true;
     loadAll(user)
-      .then((r) => {
+      .then(async (r) => {
         if (!live) return;
-        setJobs(r.jobs);
+        // Jobs this workshop won on VaradIQ come in by themselves.
+        let add = [];
+        if (user) {
+          try {
+            add = newWins(await supplierJobs(), r.jobs);
+          } catch {
+            add = []; // not a workshop, or the marketplace isn't set up
+          }
+        }
+        if (!live) return;
+        const all = [...add, ...r.jobs];
+        setJobs(all);
         setSuppliers(r.suppliers);
         setWhere(r.where);
+        if (add.length) {
+          setWonNote(add.length === 1 ? `Won on VaradIQ: ${add[0].customerRef} ${add[0].title} was added to your planner.` : `${add.length} jobs you won on VaradIQ were added to your planner.`);
+          for (const j of add) await saveJob(r.where, j, all).catch((e) => setErr(e.message));
+        }
       })
       .catch(() => live && setJobs([]));
     return () => {
@@ -112,17 +129,25 @@ export default function Planner({ user }) {
     timers.current[job.id] = setTimeout(() => saveJob(where, job, all).catch((e) => setErr(e.message)), 500);
   };
   const removeJob = async (id) => {
+    const job = jobsRef.current.find((j) => j.id === id);
+    if (job?.varadiq) {
+      // Kept (hidden) so the VaradIQ job doesn't come back next time.
+      putJob({ ...job, hidden: true });
+      setOpenId(null);
+      return;
+    }
     const all = jobsRef.current.filter((j) => j.id !== id);
     setJobs(all);
     setOpenId(null);
     await deleteJob(where, id, all).catch((e) => setErr(e.message));
   };
 
-  const live = (jobs || []).filter((j) => showLost || phaseOf(j) !== "lost");
+  const shown = jobs && jobs.filter((j) => !j.hidden);
+  const live = (shown || []).filter((j) => showLost || phaseOf(j) !== "lost");
   const byPhase = useMemo(() => Object.fromEntries(PHASES.map((p) => [p.key, live.filter((j) => phaseOf(j) === p.key).sort((a, b) => (a.dueDate || "9") .localeCompare(b.dueDate || "9"))])), [live]);
-  const overdue = (jobs || []).filter(isOverdue).length;
-  const lost = (jobs || []).filter((j) => phaseOf(j) === "lost").length;
-  const open = (jobs || []).find((j) => j.id === openId);
+  const overdue = (shown || []).filter(isOverdue).length;
+  const lost = (shown || []).filter((j) => phaseOf(j) === "lost").length;
+  const open = (shown || []).find((j) => j.id === openId);
 
   return (
     <main className="pb-10">
@@ -151,7 +176,7 @@ export default function Planner({ user }) {
               </button>
             </div>
           </div>
-          <Rollie jobs={jobs || []} suppliers={suppliers} putJob={putJob} openJob={setOpenId} />
+          <Rollie jobs={shown || []} suppliers={suppliers} putJob={putJob} openJob={setOpenId} />
         </div>
       </section>
 
@@ -198,9 +223,15 @@ export default function Planner({ user }) {
           </div>
         </div>
 
+        {wonNote && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900" role="status">
+            <p>🎉 {wonNote}</p>
+            <button className="font-semibold underline" onClick={() => setWonNote("")}>OK</button>
+          </div>
+        )}
         {jobs === null ? (
           <p className="mt-10 text-center text-slate-500" role="status">Loading…</p>
-        ) : !jobs.length ? (
+        ) : !shown.length ? (
           <div className="card mt-6 p-8 text-center text-slate-600">
             No jobs yet. <b>Drop a customer's email</b> above. Rollie makes the job, reads any drawings attached and lists the stages it needs.
           </div>
@@ -261,6 +292,7 @@ function JobCard({ j, onOpen }) {
           <p className="text-xs font-semibold text-slate-500">
             {j.ref}
             {j.po ? ` · ${j.po}` : ""}
+            {j.varadiq && <span className="ml-1.5 rounded bg-brand-100 px-1 py-px text-[10px] font-bold uppercase text-brand-800">VaradIQ</span>}
           </p>
           <p className="truncate font-semibold">{j.title || "Untitled job"}</p>
           <p className="truncate text-sm text-slate-600">{j.customer || "Customer not set"}</p>
@@ -642,7 +674,8 @@ function JobPanel({ job, suppliers, putJob, onClose, onDelete }) {
         {j.takeoff ? (
           <div className="mt-2 rounded-xl bg-slate-50 p-3 text-sm">
             <p>
-              <b>{j.takeoff.parts}</b> parts · about <b>{Math.round(j.takeoff.kg).toLocaleString("en-AU")} kg</b> · paint about <b>{j.takeoff.paintM2} m²</b>
+              <b>{j.takeoff.parts}</b> parts · about <b>{Math.round(j.takeoff.kg).toLocaleString("en-AU")} kg</b>
+              {j.takeoff.paintM2 != null && <> · paint about <b>{j.takeoff.paintM2} m²</b></>}
             </p>
             {j.takeoff.flat > 0 && <p className="text-slate-600">Flat cutting: {j.takeoff.flat} parts</p>}
             {j.takeoff.bending && <p className="text-slate-600">Bending: {j.takeoff.bending}</p>}
@@ -652,6 +685,33 @@ function JobPanel({ job, suppliers, putJob, onClose, onDelete }) {
           </div>
         ) : (
           <p className="mt-2 text-sm text-slate-500">No drawings read yet.</p>
+        )}
+        {j.parts?.length > 0 && (
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full text-sm">
+              <caption className="sr-only">Parts</caption>
+              <thead className="text-left text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="py-1 pr-2">Mark</th>
+                  <th className="py-1 pr-2">Description</th>
+                  <th className="py-1 pr-2">Material</th>
+                  <th className="py-1 pr-2 text-right">Qty</th>
+                  <th className="py-1 text-right">kg each</th>
+                </tr>
+              </thead>
+              <tbody>
+                {j.parts.map((p, i) => (
+                  <tr key={i} className="border-t border-slate-100">
+                    <td className="py-1 pr-2 font-semibold">{p.mark}</td>
+                    <td className="py-1 pr-2">{p.description}</td>
+                    <td className="py-1 pr-2 text-slate-600">{[p.material, p.thickness ? `${p.thickness} mm` : ""].filter(Boolean).join(" · ")}</td>
+                    <td className="py-1 pr-2 text-right tabular-nums">{p.qty}</td>
+                    <td className="py-1 text-right tabular-nums">{p.kgEach ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {j.drawings?.length > 0 && <p className="mt-2 text-sm text-slate-600">{j.drawings.map((d) => d.name).join(", ")}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
@@ -760,6 +820,20 @@ function JobPanel({ job, suppliers, putJob, onClose, onDelete }) {
           })}
         </ul>
 
+        {j.varadiq ? (
+          <>
+            <h3 className="mt-6 text-sm font-semibold uppercase tracking-wide text-slate-500">Agreed on VaradIQ</h3>
+            <div className="mt-2 rounded-xl border border-brand-200 bg-brand-50 p-3 text-sm">
+              <p>
+                <b>{j.varadiq.price == null ? "Price in Jobs" : `${money(j.varadiq.price)} ex GST`}</b>
+                {j.varadiq.leadDays != null && <> · {j.varadiq.leadDays} working days</>} · {j.varadiq.ref}
+              </p>
+              <p className="mt-1 text-slate-600">VaradIQ manages the customer and pays you. Download the drawings, answer questions and update the customer's tracking in Jobs.</p>
+              <button className="btn-primary mt-3 px-4 py-2" onClick={() => go("/jobs")}>Open in Jobs</button>
+            </div>
+          </>
+        ) : (
+        <>
         <h3 className="mt-6 text-sm font-semibold uppercase tracking-wide text-slate-500">Customer quote</h3>
         <div className="mt-2 rounded-xl border border-slate-200 p-3 text-sm">
           <table className="w-full">
@@ -814,7 +888,10 @@ function JobPanel({ job, suppliers, putJob, onClose, onDelete }) {
             />
           )}
         </div>
+        </>
+        )}
 
+        <div className="mt-5" />
         <Field label="Notes" id="job-notes">
           <textarea {...inp("notes")} className="input mt-1 min-h-20" />
         </Field>
@@ -852,10 +929,10 @@ function JobPanel({ job, suppliers, putJob, onClose, onDelete }) {
         <button
           className="mt-8 text-sm font-semibold text-red-700 underline"
           onClick={() => {
-            if (window.confirm(`Delete job ${j.ref}? This can't be undone.`)) onDelete();
+            if (window.confirm(j.varadiq ? `Remove ${j.ref} from your planner? The order stays in Jobs and won't be added again.` : `Delete job ${j.ref}? This can't be undone.`)) onDelete();
           }}
         >
-          Delete job
+          {j.varadiq ? "Remove from planner" : "Delete job"}
         </button>
       </aside>
     </div>
