@@ -1,104 +1,349 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { sizeLabel } from "./sections.js";
 
-// Rolling sheet: page 1 is the cut list for all rolled sections; then one
-// page per item with a simple arc sketch and the numbers the roller needs.
+// VaradIQ section rolling sheet (A4 landscape).
+// Page 1: rolling schedule with summary tiles and the cut list.
+// Then one page per item: dimensioned arc drawing, section orientation,
+// and a grouped information table including the critical internal radius.
 
-const A4L = [841.89, 595.28];
-const clean = (s) => String(s ?? "").replace(/[^\x20-\x7E°Ø×±²]/g, "-");
+const [W, H] = [841.89, 595.28];
+const M = 30;
+const C = {
+  navy: rgb(0.043, 0.071, 0.125),
+  ink: rgb(0.06, 0.09, 0.16),
+  slate: rgb(0.28, 0.33, 0.41),
+  grey: rgb(0.45, 0.5, 0.58),
+  line: rgb(0.86, 0.89, 0.92),
+  soft: rgb(0.96, 0.97, 0.98),
+  teal: rgb(0.06, 0.73, 0.51),
+  tealDark: rgb(0.02, 0.47, 0.34),
+  tealSoft: rgb(0.9, 0.98, 0.94),
+  red: rgb(0.8, 0.13, 0.13),
+  redSoft: rgb(1, 0.93, 0.93),
+  amber: rgb(0.85, 0.47, 0.02),
+  amberSoft: rgb(1, 0.96, 0.88),
+  blue: rgb(0.15, 0.39, 0.92),
+  white: rgb(1, 1, 1),
+};
+const clean = (s) => String(s ?? "").replace(/[^\x20-\x7E°Ø×±²·]/g, "-");
+const n0 = (v) => Math.round(v).toLocaleString("en-AU");
+const n1 = (v) => (Math.round(v * 10) / 10).toLocaleString("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const mark = (x) => [x.assy, x.name].filter(Boolean).join("-") || "-";
+const refText = (to) => (to === "outside" ? "outside face" : to === "centre" ? "centreline" : "inside face");
+const orientShort = (it, r) => (r.p.desc ? r.p.desc.split(",")[0].replace(/\s*\(.*\)/, "") : "-");
 
 export async function rollingPDF(items, results) {
   const doc = await PDFDocument.create();
-  doc.setTitle("Rolling sheet");
+  doc.setTitle("VaradIQ section rolling sheet");
   doc.setCreator("VaradIQ");
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const black = rgb(0.06, 0.09, 0.16);
-  const grey = rgb(0.45, 0.5, 0.58);
-  const red = rgb(0.75, 0.1, 0.1);
-  const blue = rgb(0.15, 0.35, 0.85);
-  const [W, H] = A4L;
-  const m = 28;
-  const mark = (x) => [x.assy, x.name].filter(Boolean).join("-");
+  doc.setProducer("VaradIQ");
+  const F = { reg: await doc.embedFont(StandardFonts.Helvetica), bold: await doc.embedFont(StandardFonts.HelveticaBold) };
+  const date = new Date().toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
+  const job = [...new Set(items.map((x) => x.assy).filter(Boolean))].join(", ") || "Job";
+  const ok = results.filter((r) => !r.error);
+  const pages = 1 + ok.length;
+  let pageNo = 0;
 
-  // ---- page 1: cut list
-  let page = doc.addPage(A4L);
-  page.drawText("ROLLING SHEET - CUT LIST", { x: m, y: H - m - 14, size: 14, font: bold, color: black });
-  page.drawText(new Date().toLocaleDateString("en-AU"), { x: W - m - 60, y: H - m - 14, size: 9, font, color: grey });
-  const cols = [["MARK", 0], ["SECTION", 70], ["GRADE", 200], ["ROLLED", 255], ["RADIUS", 380], ["ARC", 450], ["DEV. LENGTH", 495], ["PCS", 570], ["CUT EACH", 605], ["QTY", 665], ["KG", 700], ["STOCK", 745]];
-  let y = H - m - 44;
-  cols.forEach(([h, x]) => page.drawText(h, { x: m + x, y, size: 7.5, font: bold, color: grey }));
+  // ---------- helpers ----------
+  const text = (p, s, x, y, size = 9, opt = {}) => {
+    const font = opt.bold ? F.bold : F.reg;
+    const str = clean(s);
+    const w = font.widthOfTextAtSize(str, size);
+    const dx = opt.align === "right" ? -w : opt.align === "center" ? -w / 2 : 0;
+    p.drawText(str, { x: x + dx, y, size, font, color: opt.color || C.ink });
+    return w;
+  };
+  const round = (p, x, y, w, h, r, fill, border) => {
+    const d = `M${r},0 H${w - r} A${r},${r} 0 0 1 ${w},${r} V${h - r} A${r},${r} 0 0 1 ${w - r},${h} H${r} A${r},${r} 0 0 1 0,${h - r} V${r} A${r},${r} 0 0 1 ${r},0 Z`;
+    p.drawSvgPath(d, { x, y: y + h, color: fill, borderColor: border, borderWidth: border ? 0.75 : 0 });
+  };
+  const pill = (p, s, x, y, good, size = 7.5) => {
+    const w = F.bold.widthOfTextAtSize(clean(s), size) + 12;
+    round(p, x, y - 3.5, w, size + 7, (size + 7) / 2, good === "warn" ? C.amberSoft : good ? C.tealSoft : C.redSoft);
+    text(p, s, x + 6, y, size, { bold: true, color: good === "warn" ? C.amber : good ? C.tealDark : C.red });
+    return w;
+  };
+  const header = (p, subtitle) => {
+    pageNo += 1;
+    p.drawRectangle({ x: 0, y: H - 58, width: W, height: 58, color: C.navy });
+    p.drawRectangle({ x: 0, y: H - 61, width: W, height: 3, color: C.teal });
+    const w1 = text(p, "Varad", M, H - 37, 22, { bold: true, color: C.white });
+    text(p, "IQ", M + w1, H - 37, 22, { bold: true, color: C.teal });
+    text(p, "SECTION ROLLING SHEET", W - M, H - 30, 10, { bold: true, color: C.white, align: "right" });
+    text(p, subtitle, W - M, H - 45, 8.5, { color: rgb(0.7, 0.76, 0.84), align: "right" });
+    // footer
+    p.drawLine({ start: { x: M, y: 30 }, end: { x: W - M, y: 30 }, thickness: 0.5, color: C.line });
+    text(p, "Generated by VaradIQ · varadiq.com · Check every dimension before cutting. Critical radius is a workshop guideline: your roller's capacity chart overrides it.", M, 18, 6.8, { color: C.grey });
+    text(p, `Page ${pageNo} of ${pages}`, W - M, 18, 7.5, { bold: true, color: C.slate, align: "right" });
+  };
+
+  // ---------- page 1: schedule ----------
+  const p1 = doc.addPage([W, H]);
+  header(p1, `${job} · ${date}`);
+  text(p1, "Rolling schedule", M, H - 96, 20, { bold: true });
+  text(p1, `${items.length} rolled item${items.length === 1 ? "" : "s"} · developed on the neutral axis · steel 7850 kg/m³`, M, H - 112, 9, { color: C.slate });
+
+  const tiles = [
+    ["TOTAL WEIGHT", `${n1(ok.reduce((s, r) => s + r.totalMass, 0))} kg`],
+    ["CUT PIECES", n0(ok.reduce((s, r, i) => s + r.pieces * (Number(items[results.indexOf(r)].qty) || 1), 0))],
+    ["STOCK LENGTHS", n0(ok.reduce((s, r) => s + r.stockBars, 0))],
+    ["SPLICE JOINTS", n0(ok.reduce((s, r, i) => s + r.joints * (Number(items[results.indexOf(r)].qty) || 1), 0))],
+    ["RADIUS CHECK", ok.every((r) => r.crit.ok) ? "All OK" : `${ok.filter((r) => !r.crit.ok).length} too tight`],
+  ];
+  const tw = (W - 2 * M - 4 * 12) / 5;
+  tiles.forEach(([k, v], i) => {
+    const x = M + i * (tw + 12);
+    const bad = i === 4 && !ok.every((r) => r.crit.ok);
+    round(p1, x, H - 180, tw, 52, 8, bad ? C.redSoft : i === 4 ? C.tealSoft : C.soft);
+    text(p1, k, x + 12, H - 146, 7, { bold: true, color: bad ? C.red : C.grey });
+    text(p1, v, x + 12, H - 168, 17, { bold: true, color: bad ? C.red : i === 4 ? C.tealDark : C.ink });
+  });
+
+  const cols = [
+    ["MARK", 0, "left"], ["SECTION", 58, "left"], ["GRADE", 158, "left"], ["ROLLED", 208, "left"],
+    ["INSIDE R", 340, "right"], ["CRITICAL R", 400, "right"], ["", 408, "left"], ["ARC", 478, "right"],
+    ["DEVELOPED", 540, "right"], ["PCS", 568, "right"], ["CUT EACH", 618, "right"], ["CUTS", 652, "right"],
+    ["STOCK", 712, "right"], ["KG", W - 2 * M - 14, "right"],
+  ];
+  let y = H - 214;
+  round(p1, M, y - 6, W - 2 * M, 22, 5, C.navy);
+  cols.forEach(([h, x, al]) => h && text(p1, h, M + 6 + x, y + 2, 7, { bold: true, color: C.white, align: al }));
   let total = 0;
   items.forEach((it, i) => {
     const r = results[i];
-    y -= 16;
-    if (y < m + 30) {
-      page = doc.addPage(A4L);
-      y = H - m - 30;
-    }
+    y -= 22;
+    if (i % 2 === 1) p1.drawRectangle({ x: M, y: y - 7, width: W - 2 * M, height: 22, color: C.soft });
     if (r.error) {
-      page.drawText(clean(`${mark(it)}  ${r.error}`), { x: m, y, size: 8.5, font, color: red });
+      text(p1, `${mark(it)}   ${r.error}`, M + 6, y, 8.5, { color: C.red });
       return;
     }
     total += r.totalMass;
-    const ref = it.radiusTo === "outside" ? "OS" : it.radiusTo === "centre" ? "CL" : "IS";
-    const vals = [mark(it), sizeLabel(it.type, it.size), it.grade, r.p.desc ? r.p.desc.split(",")[0] : "-", `R${Number(it.radius).toFixed(0)} ${ref}`, `${r.angle}°`, r.developed.toFixed(0), `${r.pieces}`, r.cutEach.toFixed(0), `${r.pieces * it.qty}`, r.totalMass.toFixed(1), `${r.stockBars} x ${(it.stock / 1000).toFixed(1)}m`];
-    vals.forEach((v, j) => page.drawText(clean(v).slice(0, j === 3 ? 26 : 22), { x: m + cols[j][1], y, size: 8.5, font: j === 0 ? bold : font, color: j === 7 && r.pieces > 1 ? red : black }));
+    const qty = Number(it.qty) || 1;
+    const vals = [
+      [mark(it), true], [sizeLabel(it.type, it.size)], [it.grade], [orientShort(it, r)],
+      [n1(r.Rin)], [n1(r.crit.inside)], [null], [`${r.angle}°`],
+      [n0(r.developed)], [`${r.pieces}`, r.pieces > 1], [n0(r.cutEach)], [`${r.pieces * qty}`],
+      [`${r.stockBars} × ${(it.stock / 1000).toFixed(1)} m`], [n1(r.totalMass), true],
+    ];
+    vals.forEach(([v, b], j) => {
+      if (v === null) return pill(p1, r.crit.ok ? "OK" : "TIGHT", M + 6 + cols[j][1], y, r.crit.ok, 6.5);
+      text(p1, String(v).slice(0, j === 3 ? 24 : 22), M + 6 + cols[j][1], y, 8.5, { bold: b, align: cols[j][2], color: j === 9 && r.pieces > 1 ? C.amber : C.ink });
+    });
   });
-  y -= 22;
-  page.drawText(`TOTAL ${total.toFixed(1)} kg`, { x: m + 650, y, size: 10, font: bold, color: black });
-  page.drawText("IS / CL / OS: radius to inside face / centreline / outside face. Lengths on the neutral axis. Red PCS: split into pieces (stock too short).", { x: m, y: m, size: 7, font, color: grey });
+  y -= 24;
+  p1.drawLine({ start: { x: M, y: y + 14 }, end: { x: W - M, y: y + 14 }, thickness: 0.75, color: C.ink });
+  text(p1, "TOTAL", W - M - 80, y, 9, { bold: true, color: C.slate, align: "right" });
+  text(p1, `${n1(total)} kg`, W - M - 6, y, 10, { bold: true, align: "right" });
+  text(p1, "Inside R: inside face of the rolled section. Critical R: tightest recommended inside radius. Developed and cut lengths in mm. PCS in amber: split into pieces because one stock length is too short.", M, 44, 7.2, { color: C.grey });
 
-  // ---- one page per item
+  // ---------- one page per item ----------
   items.forEach((it, i) => {
     const r = results[i];
     if (r.error) return;
-    const p = doc.addPage(A4L);
-    p.drawText(clean(`${mark(it)}   ${sizeLabel(it.type, it.size)}   ${it.grade}`), { x: m, y: H - m - 14, size: 14, font: bold, color: black });
-    if (r.p.desc) p.drawText(clean(`Rolled ${r.p.desc}`), { x: m, y: H - m - 32, size: 10, font, color: blue });
-    // arc sketch: inside and outside arcs of one piece, scaled to fit the left half
-    const th = ((r.angle / r.pieces) * Math.PI) / 180;
-    const box = { x: m + 20, y: m + 60, w: W / 2 - 40, h: H - 2 * m - 140 };
-    const R = r.Rout;
-    const pts = (rad) => Array.from({ length: 61 }, (_, k) => {
-      const a = Math.PI / 2 - th / 2 + (th * k) / 60;
-      return [rad * Math.cos(a), rad * Math.sin(a)];
-    });
-    const all = [...pts(R), ...pts(r.Rin), [0, R * Math.cos(Math.min(th, Math.PI) / 2) * 0 + r.Rin * Math.cos(th / 2)]];
-    const xs = all.map((q) => q[0]);
-    const ys = all.map((q) => q[1]);
-    const sx = box.w / (Math.max(...xs) - Math.min(...xs) || 1);
-    const sy = box.h / (Math.max(...ys) - Math.min(...ys) || 1);
-    const k = Math.min(sx, sy);
-    const ox = box.x + box.w / 2;
-    const oy = box.y - Math.min(...ys) * k + (box.h - (Math.max(...ys) - Math.min(...ys)) * k) / 2;
-    const P = (q) => ({ x: ox + q[0] * k, y: oy + q[1] * k });
-    [[pts(R), 1.2, undefined], [pts(r.Rin), 1.2, undefined], [pts(r.Rn), 0.6, [8, 3, 2, 3]]].forEach(([pl, w, dash]) => {
-      for (let j = 1; j < pl.length; j++) p.drawLine({ start: P(pl[j - 1]), end: P(pl[j]), thickness: w, color: dash ? blue : black, dashArray: dash });
-    });
-    [pts(R)[0], pts(R)[60]].forEach((q, j) => p.drawLine({ start: P(pts(r.Rin)[j * 60]), end: P(q), thickness: 1.2, color: black }));
-    p.drawText("neutral axis", { ...P(pts(r.Rn)[30]), y: P(pts(r.Rn)[30]).y - 12, size: 8, font, color: blue });
-    // numbers
-    const rows = [
-      ["Radius given", `R${it.radius} to ${it.radiusTo === "outside" ? "outside face" : it.radiusTo === "centre" ? "centreline" : "inside face"}`],
-      ["Inside / neutral / outside R", `${r.Rin.toFixed(1)} / ${r.Rn.toFixed(1)} / ${r.Rout.toFixed(1)} mm`],
-      ["Arc", `${r.angle}°${it.ring ? " (full ring)" : ""}`],
-      ["Developed length", `${r.developed.toFixed(1)} mm (neutral axis)`],
-      ["Pieces", r.pieces > 1 ? `${r.pieces} pieces of ${(r.angle / r.pieces).toFixed(2)}°, ${r.joints} joint(s)` : "1 piece, no joint"],
-      ["Arc each piece", `${r.arcEach.toFixed(1)} mm`],
-      ["Straight ends", it.cutTails ? `${r.tail} mm each end, cut off after rolling` : "none"],
-      ["Cut length each", `${r.cutEach.toFixed(0)} mm`],
-      ["Quantity", `${r.pieces * it.qty} cuts (${it.qty} off)`],
-      ["Outside chord / rise", r.chordOut ? `${r.chordOut.toFixed(1)} / ${r.riseOut.toFixed(1)} mm (whole arc)` : "-"],
-      ["Weight", `${r.massPerM.toFixed(2)} kg/m, ${r.massEach.toFixed(1)} kg each cut, ${r.totalMass.toFixed(1)} kg total`],
-      ["Stock", `${r.stockBars} x ${(it.stock / 1000).toFixed(1)} m (${r.perStock} cut(s) per length)`],
-    ];
-    rows.forEach(([kk, v], j) => {
-      p.drawText(kk.toUpperCase(), { x: W / 2 + 10, y: H - m - 80 - j * 24, size: 8, font: bold, color: grey });
-      p.drawText(clean(v), { x: W / 2 + 10, y: H - m - 92 - j * 24, size: 11, font: j === 4 && r.pieces > 1 ? bold : font, color: j === 4 && r.pieces > 1 ? red : black });
-    });
-    if (r.tight) p.drawText("TIGHT RADIUS (< 5 x depth): CONFIRM WITH ROLLER", { x: W / 2 + 10, y: m + 40, size: 10, font: bold, color: red });
-    p.drawText("Check dimensions before cutting. Weights calculated from nominal dimensions.", { x: m, y: m, size: 7, font, color: grey });
+    const p = doc.addPage([W, H]);
+    header(p, `${mark(it)} · ${job} · ${date}`);
+    const qty = Number(it.qty) || 1;
+    text(p, `${mark(it)}`, M, H - 96, 20, { bold: true });
+    const tw2 = F.bold.widthOfTextAtSize(clean(mark(it)), 20);
+    text(p, `${sizeLabel(it.type, it.size)}  ·  ${it.grade}`, M + tw2 + 12, H - 96, 13, { color: C.slate });
+    let px = M;
+    px += pill(p, it.ring ? "FULL RING" : `${r.angle}° ARC`, px, H - 116, true) + 6;
+    px += pill(p, r.crit.ok ? "RADIUS OK" : "RADIUS TOO TIGHT", px, H - 116, r.crit.ok) + 6;
+    if (r.pieces > 1) pill(p, `SPLIT: ${r.pieces} PIECES`, px, H - 116, "warn");
+
+    // drawing card
+    const card = { x: M, y: 44, w: 470, h: H - 44 - 132 };
+    round(p, card.x, card.y, card.w, card.h, 10, C.white, C.line);
+    text(p, "ROLLED SHAPE", card.x + 14, card.y + card.h - 20, 7.5, { bold: true, color: C.teal });
+    drawArc(p, it, r, { x: card.x + 20, y: card.y + 92, w: card.w - 40, h: card.h - 150 }, text);
+    // section inset
+    round(p, card.x + 12, card.y + 12, 150, 70, 8, C.soft);
+    text(p, "SECTION / ORIENTATION", card.x + 20, card.y + 70, 6.5, { bold: true, color: C.grey });
+    drawSection(p, it, r, { x: card.x + 20, y: card.y + 18, w: 60, h: 46 });
+    text(p, orientShort(it, r) === "-" ? "Symmetric section" : orientShort(it, r), card.x + 88, card.y + 46, 7, { bold: true });
+    text(p, "Arrow points to the", card.x + 88, card.y + 34, 6.5, { color: C.slate });
+    text(p, "centre of the roll", card.x + 88, card.y + 25, 6.5, { color: C.slate });
+
+    // information table
+    const tx = card.x + card.w + 16;
+    const twid = W - M - tx;
+    let ty = H - 140;
+    const group = (title, rows, tone) => {
+      round(p, tx, ty - 6 - rows.length * 17 - 6, twid, rows.length * 17 + 28, 8, tone || C.soft);
+      text(p, title, tx + 12, ty - 2, 7.5, { bold: true, color: tone === C.redSoft ? C.red : C.tealDark });
+      ty -= 20;
+      rows.forEach(([k, v, strong, colr], j) => {
+        if (j) p.drawLine({ start: { x: tx + 12, y: ty + 12 }, end: { x: tx + twid - 12, y: ty + 12 }, thickness: 0.4, color: C.line });
+        text(p, k, tx + 12, ty, 8.3, { color: C.slate });
+        text(p, v, tx + twid - 12, ty, 8.8, { bold: strong, align: "right", color: colr || C.ink });
+        ty -= 17;
+      });
+      ty -= 16;
+    };
+    group("SECTION", [
+      ["Size", sizeLabel(it.type, it.size), true],
+      ["Grade", it.grade],
+      ["Rolled", orientShort(it, r)],
+      ["Mass", `${r.massPerM.toFixed(2)} kg/m`],
+    ]);
+    group("GEOMETRY", [
+      ["Radius given", `R${n1(Number(it.radius))} to ${refText(it.radiusTo)}`],
+      ["Inside / neutral / outside R", `${n1(r.Rin)} / ${n1(r.Rn)} / ${n1(r.Rout)}`],
+      ["Arc", it.ring ? "360° full ring" : `${r.angle}°`],
+      ["Developed length (neutral axis)", `${n1(r.developed)} mm`, true],
+      ...(r.chordOut ? [["Outside chord / rise", `${n1(r.chordOut)} / ${n1(r.riseOut)}`]] : []),
+    ]);
+    group("CRITICAL INTERNAL RADIUS", [
+      ["Minimum inside radius", `${n1(r.crit.inside)} mm`, true, r.crit.ok ? C.tealDark : C.red],
+      ["Rule", r.crit.rule],
+      ["Your inside radius", `${n1(r.Rin)} mm  (${r.crit.margin.toFixed(1)}×)`, true, r.crit.ok ? C.tealDark : C.red],
+    ], r.crit.ok ? C.tealSoft : C.redSoft);
+    group("CUTTING", [
+      ["Pieces", r.pieces > 1 ? `${r.pieces} × ${(r.angle / r.pieces).toFixed(2)}°, ${r.joints} joint${r.joints === 1 ? "" : "s"}` : "1, no joint", r.pieces > 1, r.pieces > 1 ? C.amber : null],
+      ["Straight ends", it.cutTails ? `${r.tail} mm each end, cut off` : "none"],
+      ["Cut length each", `${n0(r.cutEach)} mm`, true],
+      ["Cuts / stock", `${r.pieces * qty} cuts · ${r.stockBars} × ${(it.stock / 1000).toFixed(1)} m`],
+      ["Weight", `${n1(r.massEach)} kg each · ${n1(r.totalMass)} kg total`, true],
+    ]);
   });
   return doc.save();
+}
+
+// ---------- arc drawing with dimensions ----------
+function drawArc(p, it, r, box, text) {
+  const th = (r.angle * Math.PI) / 180;
+  const full = r.angle >= 359.9;
+  const a0 = Math.PI / 2 + th / 2; // arc runs clockwise from a0, centred on the top
+  const at = (rad, a) => [rad * Math.cos(a), rad * Math.sin(a)];
+  const arcPts = (rad, n = 120) => Array.from({ length: n + 1 }, (_, k) => at(rad, a0 - (th * k) / n));
+  const tail = it.cutTails ? Number(r.tail) || 0 : 0;
+  const ends = full ? [] : [
+    [at(r.Rn, a0), [Math.cos(a0 - Math.PI / 2), Math.sin(a0 - Math.PI / 2)].map((v) => -v)],
+    [at(r.Rn, a0 - th), [Math.cos(a0 - th - Math.PI / 2), Math.sin(a0 - th - Math.PI / 2)]],
+  ];
+  const pts = [...arcPts(r.Rout), ...arcPts(r.Rin), [0, 0], ...ends.map(([q, d]) => [q[0] + d[0] * tail, q[1] + d[1] * tail])];
+  const xs = pts.map((q) => q[0]);
+  const ys = pts.map((q) => q[1]);
+  const k = Math.min(box.w / (Math.max(...xs) - Math.min(...xs)), box.h / (Math.max(...ys) - Math.min(...ys)));
+  const ox = box.x + (box.w - (Math.max(...xs) - Math.min(...xs)) * k) / 2 - Math.min(...xs) * k;
+  const oy = box.y + (box.h - (Math.max(...ys) - Math.min(...ys)) * k) / 2 - Math.min(...ys) * k;
+  const P = (q) => ({ x: ox + q[0] * k, y: oy + q[1] * k });
+  const poly = (pl, color, thickness, dashArray) => {
+    for (let j = 1; j < pl.length; j++) p.drawLine({ start: P(pl[j - 1]), end: P(pl[j]), color, thickness, dashArray });
+  };
+  // filled band between inside and outside faces
+  const band = [...arcPts(r.Rout), ...arcPts(r.Rin).reverse()];
+  const d = band.map((q, j) => `${j ? "L" : "M"}${(P(q).x - ox).toFixed(2)},${(-(P(q).y - oy)).toFixed(2)}`).join(" ") + " Z";
+  p.drawSvgPath(d, { x: ox, y: oy, color: rgb(0.85, 0.95, 0.91), borderColor: rgb(0.02, 0.47, 0.34), borderWidth: 1 });
+  poly(arcPts(r.Rn), rgb(0.15, 0.39, 0.92), 0.6, [6, 2, 1.5, 2]);
+  // straight ends (cut off after rolling)
+  ends.forEach(([q, dir]) => poly([q, [q[0] + dir[0] * tail, q[1] + dir[1] * tail]], rgb(0.85, 0.47, 0.02), 1.4, [3, 2]));
+  // joints between pieces
+  for (let j = 1; j < (full ? r.pieces + 1 : r.pieces); j++) {
+    const a = a0 - (th * j) / r.pieces;
+    if (full && j === r.pieces) break;
+    poly([at(r.Rin - 0.04 * r.Rout, a), at(r.Rout * 1.04, a)], rgb(0.8, 0.13, 0.13), 1.2);
+    const lab = P(at(r.Rout * 1.1, a));
+    text(p, `J${j}`, lab.x, lab.y - 3, 7.5, { bold: true, color: rgb(0.8, 0.13, 0.13), align: "center" });
+  }
+  if (full && r.pieces > 1) {
+    poly([at(r.Rin - 0.04 * r.Rout, a0), at(r.Rout * 1.04, a0)], rgb(0.8, 0.13, 0.13), 1.2);
+    const lab = P(at(r.Rout * 1.1, a0));
+    text(p, `J${r.pieces}`, lab.x, lab.y - 3, 7.5, { bold: true, color: rgb(0.8, 0.13, 0.13), align: "center" });
+  }
+  // centre mark and radius
+  const c = P([0, 0]);
+  p.drawLine({ start: { x: c.x - 6, y: c.y }, end: { x: c.x + 6, y: c.y }, thickness: 0.6, color: rgb(0.28, 0.33, 0.41) });
+  p.drawLine({ start: { x: c.x, y: c.y - 6 }, end: { x: c.x, y: c.y + 6 }, thickness: 0.6, color: rgb(0.28, 0.33, 0.41) });
+  const ra = full ? Math.PI * 0.75 : a0 - th / 2 - Math.min(th / 2, 0.6) * 0.5;
+  const tip = P(at(r.Rin, ra));
+  p.drawLine({ start: c, end: tip, thickness: 0.8, color: rgb(0.06, 0.09, 0.16) });
+  const ang = Math.atan2(tip.y - c.y, tip.x - c.x);
+  [-0.35, 0.35].forEach((da) => p.drawLine({ start: tip, end: { x: tip.x - 8 * Math.cos(ang + da), y: tip.y - 8 * Math.sin(ang + da) }, thickness: 0.8, color: rgb(0.06, 0.09, 0.16) }));
+  const mid = { x: c.x + (tip.x - c.x) * 0.55, y: c.y + (tip.y - c.y) * 0.55 };
+  const rl = `R${(Math.round(r.Rin * 10) / 10).toLocaleString("en-AU")} INSIDE`;
+  const rlw = 8.5 * 0.6 * rl.length;
+  p.drawRectangle({ x: mid.x + 4, y: mid.y - 3, width: rlw, height: 12, color: rgb(1, 1, 1) });
+  text(p, rl, mid.x + 6, mid.y, 8.5, { bold: true });
+  // angle note and chord / rise
+  if (!full) {
+    const e1 = P(at(r.Rout, a0));
+    const e2 = P(at(r.Rout, a0 - th));
+    if (th <= Math.PI) {
+      // chord dimension above the arc, with extension lines from the ends
+      const y0 = P(at(r.Rout, Math.PI / 2)).y + 16;
+      const g = rgb(0.28, 0.33, 0.41);
+      [e1, e2].forEach((e) => p.drawLine({ start: { x: e.x, y: e.y + 4 }, end: { x: e.x, y: y0 + 4 }, thickness: 0.4, color: g, dashArray: [2, 2] }));
+      p.drawLine({ start: { x: e1.x, y: y0 }, end: { x: e2.x, y: y0 }, thickness: 0.6, color: g });
+      [e1.x, e2.x].forEach((x) => p.drawLine({ start: { x: x - 3, y: y0 - 3 }, end: { x: x + 3, y: y0 + 3 }, thickness: 0.9, color: g }));
+      text(p, `CHORD ${(Math.round(r.chordOut * 10) / 10).toLocaleString("en-AU")} (outside)`, (e1.x + e2.x) / 2, y0 + 4, 7.5, { align: "center", color: g });
+      // rise
+      const apex = P(at(r.Rout, Math.PI / 2));
+      const base = { x: apex.x, y: (e1.y + e2.y) / 2 };
+      p.drawLine({ start: base, end: apex, thickness: 0.5, color: g, dashArray: [2, 2] });
+      text(p, `RISE ${(Math.round(r.riseOut * 10) / 10).toLocaleString("en-AU")}`, apex.x + 5, (apex.y + base.y) / 2, 7.5, { color: g });
+    }
+    text(p, `${r.angle}°`, c.x, c.y + 12, 9, { bold: true, align: "center" });
+  } else {
+    text(p, "360° FULL RING", c.x, c.y + 12, 9, { bold: true, align: "center" });
+  }
+  // legend
+  const lx = box.x + box.w - 150;
+  const ly = box.y - 40;
+  [["Neutral axis (developed length)", rgb(0.15, 0.39, 0.92), [6, 2, 1.5, 2]], ["Straight end, cut off", rgb(0.85, 0.47, 0.02), [3, 2]], ["Joint between pieces", rgb(0.8, 0.13, 0.13), undefined]].forEach(([s, col, dash], j) => {
+    p.drawLine({ start: { x: lx, y: ly + 22 - j * 11 }, end: { x: lx + 18, y: ly + 22 - j * 11 }, thickness: 1.2, color: col, dashArray: dash });
+    text(p, s, lx + 24, ly + 19.5 - j * 11, 6.8, { color: rgb(0.28, 0.33, 0.41) });
+  });
+}
+
+// ---------- section cross-section with orientation ----------
+function drawSection(p, it, r, b) {
+  const fill = rgb(0.58, 0.64, 0.72);
+  const edge = rgb(0.06, 0.09, 0.16);
+  const cx = b.x + b.w / 2;
+  const arrowY = b.y;
+  // arrow to centre (down)
+  p.drawLine({ start: { x: cx + b.w / 2 + 6, y: b.y + b.h - 6 }, end: { x: cx + b.w / 2 + 6, y: arrowY + 2 }, thickness: 1, color: rgb(0.15, 0.39, 0.92) });
+  [-1, 1].forEach((s) => p.drawLine({ start: { x: cx + b.w / 2 + 6, y: arrowY + 2 }, end: { x: cx + b.w / 2 + 6 + 3 * s, y: arrowY + 7 }, thickness: 1, color: rgb(0.15, 0.39, 0.92) }));
+  const rectAt = (w, h, x, y, c) => p.drawRectangle({ x, y, width: w, height: h, color: c, borderColor: edge, borderWidth: 0.6 });
+  const top = b.y + 6;
+  const avail = b.h - 10;
+  if (it.type === "CHS") {
+    const rr = avail / 2;
+    const t = Math.max(1.2, (it.size[1] / it.size[0]) * avail);
+    p.drawCircle({ x: cx, y: top + rr, size: rr, color: fill, borderColor: edge, borderWidth: 0.6 });
+    p.drawCircle({ x: cx, y: top + rr, size: rr - t, color: rgb(0.96, 0.97, 0.98), borderColor: edge, borderWidth: 0.6 });
+    return;
+  }
+  if (it.type === "SHS" || it.type === "RHS" || it.type === "FB") {
+    const [d0, w0] = it.type === "FB" ? [it.size[0], it.size[1]] : [it.size[0], it.size[1]];
+    const depth = r.p.depth;
+    const across = it.type === "FB" ? (depth === d0 ? w0 : d0) : depth === Math.max(d0, w0) ? Math.min(d0, w0) : Math.max(d0, w0);
+    const s = Math.min(avail / depth, b.w / across);
+    const hw = across * s;
+    const hh = depth * s;
+    const x = cx - hw / 2;
+    rectAt(hw, hh, x, top, fill);
+    if (it.type !== "FB") {
+      const t = Math.max(1.2, it.size[2] * s);
+      rectAt(hw - 2 * t, hh - 2 * t, x + t, top + t, rgb(0.96, 0.97, 0.98));
+    }
+    return;
+  }
+  // angles: radial leg vertical; heel at bottom for leg out, at top for leg in
+  const legIn = it.orient?.startsWith("in");
+  const t0 = it.type === "EA" ? it.size[1] : it.size[2];
+  const radial = r.p.depth;
+  const legs = it.type === "EA" ? [it.size[0], it.size[0]] : [it.size[0], it.size[1]];
+  const axial = radial === Math.max(...legs) ? Math.min(...legs) : Math.max(...legs);
+  const s = Math.min(avail / radial, b.w / axial);
+  const x = cx - (axial * s) / 2;
+  const t = Math.max(1.5, t0 * s);
+  if (legIn) {
+    rectAt(axial * s, t, x, top + radial * s - t, fill);
+    rectAt(t, radial * s, x, top, fill);
+  } else {
+    rectAt(axial * s, t, x, top, fill);
+    rectAt(t, radial * s, x, top, fill);
+  }
 }

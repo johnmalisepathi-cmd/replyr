@@ -191,7 +191,18 @@ export default function SectionRolling({ items, setItems }) {
                   ✂ Split needed: the developed length {(r.developed / 1000).toFixed(2)} m is longer than one {(item.stock / 1000).toFixed(1)} m length, so it is rolled in <b>{r.pieces} pieces</b> with {r.joints} joint{r.joints === 1 ? "" : "s"}.
                 </p>
               )}
-              {r.tight && <p className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">⚠ Tight radius: under 5 × the section depth. Hollow sections and angles can distort at this radius; confirm with your roller.</p>}
+              <div className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 ${r.crit.ok ? "bg-emerald-50" : "bg-red-50"}`}>
+                <div>
+                  <p className={`text-xs font-bold uppercase tracking-wide ${r.crit.ok ? "text-emerald-700" : "text-red-700"}`}>Critical internal radius</p>
+                  <p className="mt-1 text-2xl font-bold">{r.crit.inside.toFixed(0)} mm <span className="text-sm font-normal text-slate-600">minimum inside radius</span></p>
+                  <p className="text-xs text-slate-600">Rule: {r.crit.rule}. Your roller's capacity chart overrides this guideline.</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-slate-500">Your inside radius</p>
+                  <p className={`text-2xl font-bold ${r.crit.ok ? "text-emerald-700" : "text-red-700"}`}>{r.Rin.toFixed(0)} mm</p>
+                  <p className={`text-sm font-semibold ${r.crit.ok ? "text-emerald-700" : "text-red-700"}`}>{r.crit.ok ? `✓ OK · ${r.crit.margin.toFixed(1)}× the minimum` : "⚠ Too tight: increase the radius or change the section"}</p>
+                </div>
+              </div>
               <div className="grid gap-4 sm:grid-cols-4">
                 <Stat label="Developed length (neutral axis)" value={`${r.developed.toFixed(0)} mm`} />
                 <Stat label="Cut length each" value={`${r.cutEach.toFixed(0)} mm`} sub={`${r.pieces} × ${item.qty} = ${r.pieces * item.qty} pieces`} />

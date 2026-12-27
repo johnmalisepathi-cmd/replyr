@@ -107,6 +107,37 @@ export function sectionProps(type, size, orient) {
   return { area, depth: radial, fromInside: legIn ? radial - c : c, centroid: c, desc: `${legIn ? "leg in (toe to centre)" : "leg out (toe away from centre)"}, ${radial} leg radial` };
 }
 
+/**
+ * Critical (minimum) internal radius: the tightest inside radius the section
+ * can usually be rolled to without the wall buckling, the section going oval
+ * or the toe of an angle wrinkling. Workshop guideline based on slenderness;
+ * a roller's own capacity chart overrides it.
+ * Returns { inside, neutral, factor, rule }.
+ */
+export function criticalRadius(type, size, orient) {
+  const p = sectionProps(type, size, orient);
+  let factor;
+  let rule;
+  if (type === "CHS") {
+    const dt = size[0] / size[1];
+    factor = dt <= 20 ? 3 : dt <= 40 ? 5 : 8;
+    rule = `${factor} × OD (D/t = ${dt.toFixed(0)})`;
+  } else if (type === "SHS" || type === "RHS") {
+    const ht = p.depth / size[2];
+    factor = ht <= 15 ? 5 : ht <= 25 ? 8 : 12;
+    rule = `${factor} × depth across bend (h/t = ${ht.toFixed(0)})`;
+  } else if (type === "FB") {
+    factor = orient === "hard" ? 8 : 5;
+    rule = orient === "hard" ? "8 × width (on edge)" : "5 × thickness (flat)";
+  } else {
+    const legIn = orient?.startsWith("in");
+    factor = legIn ? 8 : 5;
+    rule = `${factor} × radial leg (${legIn ? "leg in: toe in compression" : "leg out: toe in tension"})`;
+  }
+  const neutral = factor * p.depth;
+  return { neutral, inside: Math.max(0, neutral - p.fromInside), factor, rule };
+}
+
 /** Radius and angle of an arc from its chord and rise (both to the same face). */
 export function fromChordRise(chord, rise) {
   const c = Number(chord);
@@ -165,7 +196,10 @@ export function developSection(item) {
     perStock,
     chordOut: ang < 360 ? chord(Ro) : null,
     riseOut: ang < 360 ? rise(Ro) : null,
-    tight: Rn < 5 * p.depth && item.type !== "FB",
+    crit: (() => {
+      const c = criticalRadius(item.type, item.size, item.orient);
+      return { ...c, margin: toInside / (c.inside || 1), ok: toInside >= c.inside };
+    })(),
   };
 }
 
