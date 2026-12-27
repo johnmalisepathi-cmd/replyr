@@ -15,8 +15,27 @@ const num = { type: ["number", "null"] };
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "assembly", "parts", "rolled_sections", "warnings"],
+  required: ["title", "assembly", "bom", "parts", "rolled_sections", "warnings"],
   properties: {
+    bom: {
+      type: "array",
+      description: "Every row of the parts list / bill of materials table on the drawing, copied exactly as written (all rows, including bolts and bought-out items). Empty if the drawing has no parts list.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["item", "part_mark", "description", "quantity", "material", "thickness_mm", "mass_each_kg", "mass_total_kg"],
+        properties: {
+          item: { type: "string", description: "Item / line number as written, or empty" },
+          part_mark: { type: "string", description: "Part mark / part number as written, e.g. CH-001-01, or empty" },
+          description: { type: "string" },
+          quantity: { type: ["number", "null"] },
+          material: { type: "string", description: "Material / grade as written, or empty" },
+          thickness_mm: num,
+          mass_each_kg: { type: ["number", "null"], description: "Unit mass if the table gives one" },
+          mass_total_kg: { type: ["number", "null"], description: "Total mass for the row if the table gives one" },
+        },
+      },
+    },
     title: { type: "string", description: "Drawing title or job name, or an empty string" },
     assembly: { type: "string", description: "Assembly number / drawing number from the title block, or an empty string" },
     rolled_sections: {
@@ -25,9 +44,10 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "section_type", "size", "quantity", "radius_mm", "radius_to", "arc_angle_deg", "chord_mm", "rise_mm", "orientation", "notes", "confidence"],
+        required: ["name", "bom_items", "section_type", "size", "quantity", "radius_mm", "radius_to", "arc_angle_deg", "chord_mm", "rise_mm", "orientation", "notes", "confidence"],
         properties: {
           name: { type: "string", description: "Part mark" },
+          bom_items: { type: "array", items: { type: "string" }, description: "Part marks of the parts-list rows this section covers (usually its own mark); empty if there is no parts list" },
           section_type: { type: "string", enum: ["SHS", "RHS", "CHS", "EA", "UA", "FB"] },
           size: { type: "string", description: "Size as written, e.g. '100x50x4' or '75x75x6'" },
           quantity: { type: "integer" },
@@ -48,9 +68,10 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "shape", "transition_type", "rect_length_mm", "rect_width_mm", "top_rect_length_mm", "top_rect_width_mm", "plate_outline", "top_length_mm", "corner_points", "offset_x_mm", "offset_y_mm", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
+        required: ["name", "bom_items", "shape", "transition_type", "rect_length_mm", "rect_width_mm", "top_rect_length_mm", "top_rect_width_mm", "plate_outline", "top_length_mm", "corner_points", "offset_x_mm", "offset_y_mm", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
         properties: {
-          name: { type: "string", description: "Part mark or short name, e.g. 'P1 Cone' or 'Side plate'" },
+          name: { type: "string", description: "Part mark or short name, e.g. 'P1 Cone' or 'Side plate'. Use the part mark from the parts list when there is one" },
+          bom_items: { type: "array", items: { type: "string" }, description: "Part marks of every parts-list row this part covers. Usually just its own mark; a chute given as one rect_to_rect transition covers its front/back and side plate rows. Empty if there is no parts list" },
           shape: { type: "string", enum: ["cone", "transition", "cylinder", "flat_plate", "bent_plate", "other"], description: "cone = concentric (both centres on one axis); transition = square-to-round, rectangle-to-round, or an eccentric (offset) cone" },
           transition_type: { type: "string", enum: ["square_to_round", "rect_to_round", "rect_to_rect", "eccentric_cone", "none"], description: "For shape transition only; otherwise none. rect_to_rect = a rectangular chute or hopper (both ends rectangular)" },
           rect_length_mm: { ...num, description: "Transition: bottom square/rectangle end, X size" },
@@ -132,7 +153,8 @@ Rules:
 - All lengths in millimetres. Convert if the drawing uses other units, and say so in warnings.
 - For cones and cylinders, say whether the diameters are inside, outside or mean if the drawing makes it clear, otherwise "unknown".
 - For bent plates, list the legs in order with the bend angle after each leg (the included bend angle as drawn, e.g. 90).
-- Put anything unclear, missing or contradictory in warnings, and set confidence accordingly.`;
+- Put anything unclear, missing or contradictory in warnings, and set confidence accordingly.
+- Parts list / BOM: if the drawing has one, copy every row into bom exactly as written (do not correct it). Name each part with its part mark, use the parts-list quantity, and list in bom_items every row it covers. Bolts, nuts and other bought-out rows stay only in bom. If the parts list and the views disagree (size, quantity or mass), say so in warnings.`;
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {

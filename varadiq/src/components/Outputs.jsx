@@ -13,7 +13,7 @@ const save = (data, name, type) => {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 };
 
-export default function Outputs({ parts, sections, assemblies, setAssemblies, job, setJob, onQuote }) {
+export default function Outputs({ parts, sections, assemblies, setAssemblies, job, setJob, onQuote, bomCheck }) {
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const assyNos = [...new Set([...parts, ...sections].map((p) => p.assy || ""))].sort();
@@ -33,7 +33,7 @@ export default function Outputs({ parts, sections, assemblies, setAssemblies, jo
       const t = await import("../lib/takeoff.js");
       const lines = await t.takeoffLines(parts, sections, assemblies);
       if (!lines.length) throw new Error("No complete parts yet. Fill in the missing values first.");
-      if (what === "xlsx") save(await t.takeoffWorkbook(job, assemblies, lines), fileName("xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      if (what === "xlsx") save(await t.takeoffWorkbook({ ...job, bomCheck }, assemblies, lines), fileName("xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       else save(await t.drawingSet(job, assemblies, lines), fileName("pdf"), "application/pdf");
       const skipped = parts.length + sections.length - lines.length;
       if (skipped > 0) setErr(`${skipped} part${skipped > 1 ? "s were" : " was"} left out because values are missing. Check the parts list.`);
@@ -44,7 +44,7 @@ export default function Outputs({ parts, sections, assemblies, setAssemblies, jo
   };
 
   return (
-    <div className="mt-6 space-y-5">
+    <div className="space-y-5">
       <div className="card p-5">
         <h2 className="text-lg font-bold">Job</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
@@ -86,7 +86,7 @@ export default function Outputs({ parts, sections, assemblies, setAssemblies, jo
             </div>
           ))}
         </div>
-        <p className="mt-3 text-xs text-slate-500">The Excel workbook has: Summary · 1 Assemblies · 2 Flat cutting · 3 Forming · 4 Section rolling · 5 Material order (plate sheets and stock bars) · 6 Finishing (paint area, galv weight) · 7 Bought-out items.</p>
+        <p className="mt-3 text-xs text-slate-500">The Excel workbook has: Summary · 1 Assemblies · 2 Flat cutting · 3 Forming · 4 Section rolling · 5 Material order (plate sheets and stock bars) · 6 Finishing (paint area, galv weight) · 7 Bought-out items · 8 Parts list check (when the drawing has a parts list).</p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button onClick={make("xlsx")} disabled={!!busy} className="btn-primary">{busy === "xlsx" ? "Making…" : "⬇ Take-off (Excel)"}</button>
           <button onClick={make("pdf")} disabled={!!busy} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">{busy === "pdf" ? "Making…" : "⬇ Drawing set (PDF)"}</button>

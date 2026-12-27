@@ -198,6 +198,18 @@ export async function takeoffWorkbook(job, assemblies, lines) {
   for (let i = 0; i < boRows.length; i++) for (let c = 1; c <= 6; c++) bo.getCell(6 + i, c).fill = { type: "pattern", pattern: "solid", fgColor: { argb: YELLOW } };
   bo.getRow(5).font = { italic: true, color: { argb: GREY } };
 
+  // ---------- 8 Parts list check ----------
+  if (job.bomCheck?.groups?.length) {
+    const bc = sheet(wb, "8 Parts list check", "8 · Parts list check", "The parts list read off the drawing next to the weights VaradIQ worked out (per assembly). Within 3% counts as a match.");
+    const label = { ok: "Matches", check: "Check", bad: "Different", missing: "Not made", bought: "Bought-out" };
+    const rowsX = job.bomCheck.groups.flatMap((g) => g.rows.map((r, j) => [r.assy || "", r.item, r.part_mark, r.description, r.quantity ?? "", j === 0 ? g.bomKg ?? "" : "", j === 0 ? g.appKg ?? "" : "", j === 0 ? label[g.status] : "", j === 0 ? g.note : ""]));
+    table(bc, 4, [["Assy", 10], ["Item", 7], ["Part mark", 16], ["Description", 34], ["Qty", 7, "0"], ["Drawing kg", 11, "#,##0.0"], ["VaradIQ kg", 11, "#,##0.0"], ["Result", 12], ["Note", 40]], rowsX, { bold: 3 });
+    rowsX.forEach((v, i) => {
+      const tone = { Matches: "FFE6F6EF", Check: "FFFFF4D6", Different: "FFFDE2E2", "Not made": "FFEEF1F5" }[v[7]];
+      if (tone) bc.getCell(5 + i, 8).fill = { type: "pattern", pattern: "solid", fgColor: { argb: tone } };
+    });
+  }
+
   return wb.xlsx.writeBuffer();
 }
 

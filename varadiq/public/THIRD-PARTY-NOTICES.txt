@@ -1,0 +1,9 @@
+VaradIQ uses these open-source components in the browser.
+
+occt-import-js (https://github.com/kovacsv/occt-import-js)
+  Reads STEP 3D models. Licence: GNU Lesser General Public License v2.1.
+  Built on Open CASCADE Technology (https://dev.opencascade.org), LGPL v2.1
+  with the Open CASCADE exception.
+  It is loaded unmodified as a separate file (occt-import-js-*.wasm / .js).
+  You may replace it with your own build of the same library.
+  Source code: https://github.com/kovacsv/occt-import-js

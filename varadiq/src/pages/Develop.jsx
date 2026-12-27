@@ -8,6 +8,7 @@ import { mark, toDXF, toPDF } from "../lib/develop/exports.js";
 import HolesEditor from "../components/HolesEditor.jsx";
 import SectionRolling, { sectionFromDrawing } from "../components/SectionRolling.jsx";
 import Dispatch from "../components/Dispatch.jsx";
+import BomCheck, { BomSummary, useBomCheck } from "../components/BomCheck.jsx";
 import Outputs from "../components/Outputs.jsx";
 import SendForQuote from "../components/SendForQuote.jsx";
 
@@ -23,6 +24,7 @@ const GROUPS = [
   ["flat_plate", "Laser only (flat)", "Straight to laser: holes, green"],
 ];
 const MAX_PDF_MB = 3;
+const MAX_STEP_MB = 80; // read in the browser, never uploaded
 let nextId = 1;
 
 function blankPart(shape = "cone") {
@@ -73,7 +75,7 @@ function fromDrawing(p, assy) {
   const shape = SHAPES[p.shape] ? p.shape : "flat_plate";
   const base = blankPart(shape);
   const mat = matchMaterial(p.material, p.grade);
-  const legs = (p.bends || []).map((b) => ({ leg_mm: b.leg_mm, angle_deg: b.angle_deg, leg_basis: b.leg_basis === "inside" ? "inside" : "outside", up: true }));
+  const legs = (p.bends || []).map((b) => ({ leg_mm: b.leg_mm, angle_deg: b.angle_deg, leg_basis: b.leg_basis === "inside" ? "inside" : "outside", up: b.up !== false }));
   const v = (x, d) => (x == null ? d : x);
   return {
     ...base,
@@ -92,12 +94,15 @@ function fromDrawing(p, assy) {
     insideRadius: v(p.inside_radius_mm, ""),
     legs: legs.length >= 2 ? legs : base.legs,
     assy: assy || "",
-    holes: (p.holes || []).map((h, i) => ({ id: `H${i + 1}`, kind: h.opening_width_mm ? "rect" : h.slot_length_mm ? "slot" : "round", d: h.diameter_mm, length: h.opening_width_mm || h.slot_length_mm || "", r: 0, vertical: false, x: h.x_mm, y: h.y_mm })),
+    holes: (p.holes || []).map((h, i) => ({ id: `H${i + 1}`, kind: h.opening_width_mm ? "rect" : h.slot_length_mm ? "slot" : "round", d: h.diameter_mm, length: h.opening_width_mm || h.slot_length_mm || "", r: h.corner_r || 0, vertical: !!h.vertical, x: h.x_mm, y: h.y_mm })),
     outline: p.plate_outline || "rect",
     topLength: v(p.top_length_mm, ""),
+    topOffset: v(p.top_offset_mm, 0),
+    desc: p.description || "",
     points: p.corner_points || "",
     notes: p.notes || "",
     confidence: p.confidence,
+    bomItems: p.bom_items || [],
     otherShape: p.shape === "other",
     ...(shape === "transition"
       ? {
@@ -168,14 +173,22 @@ export default function Develop({ user }) {
   const [rfqOpen, setRfqOpen] = useState(false);
   const [assemblies, setAssemblies] = useState({});
   const [job, setJob] = useState({ title: "", rev: "A" });
+  const [bom, setBom] = useState([]);
   // Quantities on parts are per assembly; quotes and dispatch need them for the whole job.
   const jobQty = (list) => list.map((p) => ({ ...p, qty: (Number(p.qty) || 1) * (Number(assemblies[p.assy || ""]?.qty) || 1), _perAssy: Number(p.qty) || 1 }));
   const file = useRef(null);
   const photo = useRef(null);
+  const stepIn = useRef(null);
   const [mode, setMode] = useState("pdf");
   const [describe, setDescribe] = useState("");
   const [sketchNote, setSketchNote] = useState("");
 
+  const check = useBomCheck(bom, parts, sections);
+  const linkBom = (markStr, key) => {
+    const add = (x) => (`${key[0]}${x.id}` === key ? { ...x, bomItems: [...(x.bomItems || []), markStr] } : x);
+    if (key[0] === "p") setParts(parts.map(add));
+    else setSections(sections.map(add));
+  };
   const part = parts[sel];
   const update = (patch) => setParts(parts.map((p, i) => (i === sel ? { ...p, ...patch } : p)));
 
@@ -200,6 +213,23 @@ export default function Develop({ user }) {
     return readAny({ description: describe });
   };
 
+  const readStep = async (f) => {
+    if (!f) return;
+    if (!/\.(step|stp)$/i.test(f.name)) return setReadNote("Please choose a STEP file (.step or .stp).");
+    if (f.size > MAX_STEP_MB * 1e6) return setReadNote(`That STEP file is over ${MAX_STEP_MB} MB. Export just the plate parts, or a sub-assembly.`);
+    setReading(true);
+    setReadNote("");
+    try {
+      const { meshStep, stepToParts } = await import("../lib/develop/stepRead.js");
+      const data = stepToParts(await meshStep(new Uint8Array(await f.arrayBuffer())), f.name);
+      if (!data.parts.length) throw new Error("No plate parts were found in that model. Check it has solids (not just surfaces).");
+      applyRead(data);
+    } catch (e) {
+      setReadNote(e.message || "That STEP file couldn't be read.");
+    }
+    setReading(false);
+  };
+
   const readAny = async (payload) => {
     setReading(true);
     setReadNote("");
@@ -210,23 +240,33 @@ export default function Develop({ user }) {
         const msg = { timeout: "That took too long to read. Try fewer parts at once.", too_large: "That file is too large to read.", busy: "The reader is busy. Try again in a minute.", refused: "The AI couldn't read this.", too_many_parts: "There are too many parts to read at once. Try fewer.", nothing_to_read: "Add a drawing, a photo or a description first." }[data.error];
         throw new Error(msg || "That couldn't be read. You can still add parts by hand.");
       }
+      applyRead(data);
+    } catch (e) {
+      setReadNote(e.message);
+    }
+    setReading(false);
+  };
+
+  // Drawing reader and STEP reader results land here in the same form.
+  const applyRead = (data) => {
+    {
       const found = (data.parts || []).filter((p) => p.shape !== "other" || !/section|shs|rhs|chs|angle|flat bar/i.test(p.notes)).map((p) => fromDrawing(p, data.assembly));
-      const rolled = (data.rolled_sections || []).map((r) => sectionFromDrawing(r, data.assembly));
+      const rolled = (data.rolled_sections || []).map((r) => ({ ...sectionFromDrawing(r, data.assembly), bomItems: r.bom_items || [] }));
+      if ((data.bom || []).length) {
+        setBom([...bom, ...data.bom.map((r) => ({ ...r, assy: data.assembly || "" }))]);
+        if (!job.title && data.title) setJob({ ...job, title: data.title });
+      }
       if (rolled.length) setSections([...sections, ...rolled]);
       if (!found.length && rolled.length) {
         setWarnings(data.warnings || []);
         setTab("sections");
-        setReading(false);
         return;
       }
       if (!found.length) throw new Error("No cones, shells, plates or bent plates were found. Add more detail, or add parts by hand.");
       setParts([...parts, ...found]);
       setSel(parts.length);
       setWarnings(data.warnings || []);
-    } catch (e) {
-      setReadNote(e.message);
     }
-    setReading(false);
   };
 
   return (
@@ -235,7 +275,7 @@ export default function Develop({ user }) {
         <p className="text-sm font-semibold uppercase tracking-wide text-brand-600">Develop</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight">Drawing, sketch or words to flat pattern</h1>
         <p className="mt-2 text-slate-600">
-          Upload a PDF drawing, a photo of a hand sketch, or just describe the parts in words. The AI reads each cone, shell, plate and
+          Upload a PDF drawing, a STEP 3D model, a photo of a hand sketch, or just describe the parts in words. If the drawing has a parts list, VaradIQ checks every weight against it. The AI reads each cone, shell, plate and
           bent plate; you check the values, see it in 3D, click edges to add green, and download the flat pattern as DXF and PDF.
         </p>
       </div>
@@ -255,7 +295,10 @@ export default function Develop({ user }) {
       </div>
 
       {tab === "outputs" ? (
-        <Outputs parts={parts} sections={sections} assemblies={assemblies} setAssemblies={setAssemblies} job={job} setJob={setJob} onQuote={() => setRfqOpen(true)} />
+        <div className="mt-6 space-y-6">
+          <BomCheck check={check} parts={parts} sections={sections} onLink={linkBom} onClear={() => setBom([])} />
+          <Outputs parts={parts} sections={sections} assemblies={assemblies} setAssemblies={setAssemblies} job={job} setJob={setJob} onQuote={() => setRfqOpen(true)} bomCheck={check} />
+        </div>
       ) : tab === "dispatch" ? (
         <div className="mt-6"><Dispatch parts={jobQty(parts)} sections={jobQty(sections)} /></div>
       ) : tab === "sections" ? (
@@ -268,8 +311,8 @@ export default function Develop({ user }) {
             <p className="font-semibold">1. Read a drawing</p>
             {user ? (
               <>
-                <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-xs font-semibold" role="tablist" aria-label="How to read">
-                  {[["pdf", "PDF"], ["photo", "Photo / sketch"], ["text", "Describe"]].map(([k, v]) => (
+                <div className="mt-2 grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1 text-xs font-semibold" role="tablist" aria-label="How to read">
+                  {[["pdf", "PDF"], ["step", "STEP 3D"], ["photo", "Photo / sketch"], ["text", "Describe"]].map(([k, v]) => (
                     <button key={k} role="tab" aria-selected={mode === k} onClick={() => { setMode(k); setReadNote(""); }} className={`rounded-md px-1 py-1.5 ${mode === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>{v}</button>
                   ))}
                 </div>
@@ -278,6 +321,13 @@ export default function Develop({ user }) {
                     <button disabled={reading} onClick={() => file.current?.click()} className="btn-primary mt-3 w-full">{reading ? "Reading the drawing…" : "Upload PDF drawing"}</button>
                     <input ref={file} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => readPdf(e.target.files[0])} />
                     <p className="mt-2 text-xs text-slate-500">{reading ? "Usually 20–40 seconds." : `PDF up to ${MAX_PDF_MB} MB. Values are suggestions: check each one.`}</p>
+                  </>
+                )}
+                {mode === "step" && (
+                  <>
+                    <button disabled={reading} onClick={() => stepIn.current?.click()} className="btn-primary mt-3 w-full">{reading ? "Opening the 3D model…" : "Upload STEP model"}</button>
+                    <input ref={stepIn} type="file" accept=".step,.stp" className="hidden" onChange={(e) => readStep(e.target.files[0])} />
+                    <p className="mt-2 text-xs text-slate-500">{reading ? "Big models can take a minute." : "Exact sizes from your 3D model: plates, holes, bent plates, cones and shells. The file stays on your computer."}</p>
                   </>
                 )}
                 {mode === "photo" && (
@@ -337,6 +387,7 @@ export default function Develop({ user }) {
               ))}
             </div>
           </div>
+          <BomSummary check={check} onOpen={() => setTab("outputs")} />
           {warnings.length > 0 && (
             <div className="card border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               <p className="font-semibold">From the drawing</p>
