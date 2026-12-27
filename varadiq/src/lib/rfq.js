@@ -80,7 +80,54 @@ export async function customerOffers(rfqId) {
 export async function acceptOffer(quoteId) {
   const r = must(await supabase.rpc("accept_offer", { p_quote: quoteId }));
   if (!r?.ok) throw new Error("This offer can't be accepted any more. Refresh the page.");
+  api("accepted", { rfq: r.rfq }).catch(() => {});
   return r;
+}
+
+/** Opens Stripe Checkout for the accepted offer (price + 10% GST). */
+export async function payRfq(rfqId) {
+  const r = await api("pay", { rfq: rfqId });
+  if (r.error === "already_paid") throw new Error("This job is already paid. Thank you!");
+  if (!r.url) throw new Error("Payments aren't switched on yet. VaradIQ will send you an invoice instead.");
+  window.location.assign(r.url);
+}
+
+// ---------- questions on a job (names hidden both ways) ----------
+
+export const jobQuestions = async (rfqId) => must(await supabase.rpc("job_questions", { p_rfq: rfqId })) || [];
+export async function askQuestion(rfqId, text) {
+  const r = must(await supabase.rpc("ask_question", { p_rfq: rfqId, p_text: text }));
+  if (!r?.ok) throw new Error("You can't ask on this job.");
+  api("asked", { rfq: rfqId }).catch(() => {});
+}
+export async function answerQuestion(questionId, rfqId, text) {
+  const r = must(await supabase.rpc("answer_question", { p_question: questionId, p_text: text }));
+  if (!r?.ok) throw new Error("That answer couldn't be saved.");
+  api("answered", { rfq: rfqId }).catch(() => {});
+}
+
+// ---------- progress tracking ----------
+
+export const STAGES = [
+  ["ordered", "Ordered"],
+  ["cutting", "Cutting"],
+  ["forming", "Bending / rolling"],
+  ["welding", "Welding"],
+  ["finishing", "Painting / finishing"],
+  ["ready", "Ready"],
+  ["dispatched", "Dispatched"],
+  ["delivered", "Delivered"],
+];
+export const stageLabel = (k) => (STAGES.find(([s]) => s === k) || [k, k])[1];
+export const stageIndex = (k) => Math.max(0, STAGES.findIndex(([s]) => s === k));
+export const jobProgress = async (rfqId) => must(await supabase.rpc("job_progress", { p_rfq: rfqId }));
+export async function setStage(rfqId, partIds, stage, note) {
+  const r = must(await supabase.rpc("set_stage", { p_rfq: rfqId, p_parts: partIds, p_stage: stage, p_note: note || "" }));
+  if (!r?.ok) throw new Error(r?.error === "not_awarded" ? "This job isn't an order yet." : "You can't update this job.");
+  api("stage", { rfq: rfqId, stage }).catch(() => {});
+}
+export async function markWorkshopPaid(rfqId, paid) {
+  must(await supabase.from("rfqs").update({ supplier_paid_at: paid ? new Date().toISOString() : null }).eq("id", rfqId));
 }
 
 // ---------- workshops ----------

@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { SITE } from "./_lib/watch.js";
+import { mail } from "./_lib/mail.js";
 
 // Request for quote, server side. VaradIQ stays in the middle: workshops never
 // get the customer's details, customers never get the workshop's.
@@ -11,26 +12,13 @@ import { SITE } from "./_lib/watch.js";
 //   quotefile(admin)     { path }                    → short link to a workshop's uploaded quote
 //   invite   (admin)     { rfq, suppliers: [ids] }   → sends the job to workshops, emails them
 //   release  (admin)     { rfq, offers: [{ id, price }] } → releases offers to the customer, emails them
+//   accepted (customer)  { rfq }                     → emails VaradIQ and the winning workshop
+//   pay      (customer)  { rfq }                     → Stripe Checkout link for the accepted offer (incl. GST)
+//   asked    (workshop)  { rfq }                     → emails the customer and VaradIQ that there's a question
+//   answered (customer/admin) { rfq }                → emails the invited workshops that there's an answer
+//   stage    (workshop/admin) { rfq, stage }         → emails the customer at key stages
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const LINK_SECONDS = 900;
-
-const mail = async (to, subject, lines, button, replyTo) => {
-  if (!process.env.RESEND_API_KEY || !to?.length) return false;
-  const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f172a;max-width:560px">
-    <p style="font-size:22px;font-weight:800;margin:0 0 16px">Varad<span style="color:#10b981">IQ</span></p>
-    <h2 style="margin:0 0 12px;font-size:18px">${esc(subject)}</h2>
-    <table style="border-collapse:collapse;font-size:14px">${lines.map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#64748b;vertical-align:top">${esc(k)}</td><td style="padding:4px 0">${esc(v)}</td></tr>`).join("")}</table>
-    ${button ? `<p style="margin-top:18px"><a href="${button[1]}" style="display:inline-block;background:#10b981;color:#fff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:10px">${esc(button[0])}</a></p>` : ""}
-  </div>`;
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: process.env.ALERTS_FROM || "VaradIQ <alerts@varadiq.com>", to, subject, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
-  });
-  if (!r.ok) console.error("rfq: email failed", r.status, (await r.text()).slice(0, 200));
-  return r.ok;
-};
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -166,6 +154,105 @@ export default async function handler(req, res) {
           ], ["Compare offers →", `${SITE}/#/my-quotes`]);
         }
         return res.status(200).json({ ok: true });
+      }
+
+      case "accepted": {
+        const r = await getRfq(body.rfq);
+        if (!r || r.user_id !== uid || r.status !== "awarded") return res.status(404).json({ error: "not_found" });
+        const { data: q } = await db.from("supplier_quotes").select("*, suppliers(company, email)").eq("rfq_id", r.id).eq("status", "accepted").maybeSingle();
+        await mail(adminEmail, `Offer accepted: ${r.ref} ${r.title}`, [
+          ["Workshop", q?.suppliers?.company || "?"],
+          ["Workshop price", q ? `$${q.total} ex GST` : "?"],
+          ["Customer price", q ? `$${q.customer_price} ex GST` : "?"],
+        ], ["Open in Admin →", `${SITE}/#/admin`]);
+        if (q?.suppliers?.email) {
+          await mail([q.suppliers.email], `You won ${r.ref}: ${r.title}`, [
+            ["Job", `${r.ref} ${r.title}`],
+            ["Your price", `$${q.total} ex GST`],
+            ["Lead time", `${q.lead_days} working days`],
+            ["Next", "VaradIQ confirms the order once the customer has paid. Please don't start before then."],
+          ], ["Open the job →", `${SITE}/#/jobs`]);
+        }
+        return res.status(200).json({ ok: true });
+      }
+
+      case "pay": {
+        const r = await getRfq(body.rfq);
+        if (!r || r.user_id !== uid || r.status !== "awarded") return res.status(404).json({ error: "not_found" });
+        if (r.paid_at) return res.status(200).json({ error: "already_paid" });
+        if (!process.env.STRIPE_SECRET_KEY) return res.status(503).json({ error: "payments_off" });
+        const { data: q } = await db.from("supplier_quotes").select("customer_price").eq("rfq_id", r.id).eq("status", "accepted").maybeSingle();
+        if (!q?.customer_price) return res.status(404).json({ error: "not_found" });
+        const exGst = Math.round(Number(q.customer_price) * 100);
+        const gst = Math.round(exGst * 0.1);
+        const form = new URLSearchParams({
+          mode: "payment",
+          success_url: `${SITE}/#/my-quotes?paid=${r.id}`,
+          cancel_url: `${SITE}/#/my-quotes`,
+          customer_email: who.user.email,
+          client_reference_id: r.id,
+          "metadata[rfq_id]": r.id,
+          "payment_intent_data[metadata][rfq_id]": r.id,
+          "payment_intent_data[description]": `${r.ref} ${r.title}`.slice(0, 200),
+          "line_items[0][quantity]": "1",
+          "line_items[0][price_data][currency]": "aud",
+          "line_items[0][price_data][unit_amount]": String(exGst),
+          "line_items[0][price_data][product_data][name]": `${r.ref} ${r.title}`.slice(0, 200),
+          "line_items[0][price_data][product_data][description]": "Fabricated parts as quoted, ex GST",
+          "line_items[1][quantity]": "1",
+          "line_items[1][price_data][currency]": "aud",
+          "line_items[1][price_data][unit_amount]": String(gst),
+          "line_items[1][price_data][product_data][name]": "GST (10%)",
+        });
+        const sr = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded", "Idempotency-Key": `pay-${r.id}-${exGst}-${new Date().toISOString().slice(0, 13)}` },
+          body: form,
+        });
+        const session = await sr.json();
+        if (!sr.ok) {
+          console.error("rfq pay: stripe", sr.status, session?.error?.message);
+          return res.status(502).json({ error: "stripe" });
+        }
+        await db.from("rfqs").update({ stripe_session: session.id }).eq("id", r.id);
+        return res.status(200).json({ url: session.url });
+      }
+
+      case "asked": {
+        const r = await getRfq(body.rfq);
+        const sup = await mySupplier();
+        if (!r || !sup || !(await invited(r.id, sup.id))) return res.status(404).json({ error: "not_found" });
+        const { data: cust } = await db.auth.admin.getUserById(r.user_id);
+        const lines = [["Job", `${r.ref} ${r.title}`], ["From", "A workshop quoting your job (names stay private)"]];
+        if (cust?.user?.email) await mail([cust.user.email], `A workshop has a question: ${r.ref}`, lines, ["Answer it →", `${SITE}/#/my-quotes`]);
+        await mail(adminEmail, `Question on ${r.ref} from ${sup.company}`, lines, ["Open in Admin →", `${SITE}/#/admin`]);
+        return res.status(200).json({ ok: true });
+      }
+
+      case "answered": {
+        const r = await getRfq(body.rfq);
+        if (!r || !(admin || r.user_id === uid)) return res.status(404).json({ error: "not_found" });
+        const { data: inv } = await db.from("rfq_invites").select("suppliers(email)").eq("rfq_id", r.id);
+        const to = (inv || []).map((i) => i.suppliers?.email).filter(Boolean);
+        for (const email of to) {
+          await mail([email], `Answer posted: ${r.ref} ${r.title}`, [["Job", `${r.ref} ${r.title}`], ["Note", "Every workshop quoting this job sees the same answers."]], ["Read it →", `${SITE}/#/jobs`]);
+        }
+        return res.status(200).json({ ok: true, emailed: to.length });
+      }
+
+      case "stage": {
+        const r = await getRfq(body.rfq);
+        if (!r || r.status !== "awarded") return res.status(404).json({ error: "not_found" });
+        const sup = await mySupplier();
+        const { data: q } = sup ? await db.from("supplier_quotes").select("id").eq("rfq_id", r.id).eq("supplier_id", sup.id).eq("status", "accepted").maybeSingle() : { data: null };
+        if (!q && !admin) return res.status(404).json({ error: "not_found" });
+        const KEY = { ready: "Ready for dispatch", dispatched: "Dispatched", delivered: "Delivered" };
+        if (!KEY[body.stage]) return res.status(200).json({ ok: true, emailed: false });
+        const { data: cust } = await db.auth.admin.getUserById(r.user_id);
+        if (cust?.user?.email) {
+          await mail([cust.user.email], `${KEY[body.stage]}: ${r.ref} ${r.title}`, [["Job", `${r.ref} ${r.title}`], ["Status", KEY[body.stage]]], ["Track your job →", `${SITE}/#/my-quotes`]);
+        }
+        return res.status(200).json({ ok: true, emailed: true });
       }
 
       default:

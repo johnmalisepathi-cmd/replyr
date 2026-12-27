@@ -3,6 +3,8 @@ import SignInBox from "../components/SignInBox.jsx";
 import { mySupplier } from "../lib/market.js";
 import { QUOTE_STATUS, aud, jobFiles, submitQuote, supplierJobs, withdrawQuote } from "../lib/rfq.js";
 import { go } from "../lib/router.js";
+import JobQA from "../components/JobQA.jsx";
+import JobTrack from "../components/JobTrack.jsx";
 
 // Workshops: jobs VaradIQ has sent for pricing. Download the package (Excel
 // spreadsheet, PDF and DXF files), then quote in one of three ways:
@@ -114,7 +116,7 @@ function JobCard({ job, user, sup, reload }) {
           <p className="text-lg font-bold">{job.title}</p>
           <p className="text-sm text-slate-600">{job.parts.length} lines · {Math.round(kg).toLocaleString("en-AU")} kg · {job.processes.join(", ")} · deliver to {[job.delivery_suburb, job.delivery_state].filter(Boolean).join(" ")}</p>
         </div>
-        <span className={`rounded-full px-3 py-1 text-sm font-semibold ${q ? (q.status === "accepted" ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-800") : "bg-amber-100 text-amber-800"}`}>{q ? QUOTE_STATUS[q.status] : "Waiting for your price"}</span>
+        <span className={`rounded-full px-3 py-1 text-sm font-semibold ${q ? (q.status === "accepted" ? "bg-emerald-600 text-white" : "bg-emerald-100 text-emerald-800") : "bg-amber-100 text-amber-800"}`}>{q ? (q.status === "accepted" ? "Won · order" : QUOTE_STATUS[q.status]) : "Waiting for your price"}</span>
       </button>
       {open && (
         <div className="mt-4 space-y-4 border-t border-slate-100 pt-4">
@@ -147,6 +149,8 @@ function JobCard({ job, user, sup, reload }) {
             </table>
           </div>
           {err && <p className="text-sm text-red-700" role="alert">{err}</p>}
+          {q?.status === "accepted" && <JobTrack rfqId={job.id} canEdit />}
+          <JobQA rfqId={job.id} role="workshop" canAsk={!q || ["submitted", "withdrawn", "accepted"].includes(q.status)} />
           {locked ? (
             <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">Your quote of <b>{aud(q.total)}</b> ex GST, {q.lead_days} working days, is <b>{QUOTE_STATUS[q.status].toLowerCase()}</b>. Contact VaradIQ to change it.</p>
           ) : (

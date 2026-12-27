@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import SignInBox from "../components/SignInBox.jsx";
-import { RFQ_STATUS, acceptOffer, aud, customerOffers, myRfqs, ownFileLink } from "../lib/rfq.js";
+import { RFQ_STATUS, acceptOffer, aud, customerOffers, myRfqs, ownFileLink, payRfq } from "../lib/rfq.js";
+import JobQA from "../components/JobQA.jsx";
+import JobTrack from "../components/JobTrack.jsx";
 import { go } from "../lib/router.js";
 
 // A customer's requests for quote: status, parts and files, and the offers
@@ -41,7 +43,7 @@ export default function MyQuotes({ user }) {
 }
 
 function RfqCard({ r, reload }) {
-  const [open, setOpen] = useState(r.status === "offers");
+  const [open, setOpen] = useState(r.status === "offers" || r.status === "awarded");
   const [offers, setOffers] = useState(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -58,8 +60,18 @@ function RfqCard({ r, reload }) {
       setErr(e.message);
     }
   };
+  const pay = async () => {
+    setBusy("pay");
+    setErr("");
+    try {
+      await payRfq(r.id);
+    } catch (e) {
+      setErr(e.message);
+      setBusy("");
+    }
+  };
   const accept = async (o) => {
-    if (!window.confirm(`Accept ${o.label} for ${aud(o.price)} ex GST? VaradIQ will confirm the order and payment with you.`)) return;
+    if (!window.confirm(`Accept ${o.label} for ${aud(o.price)} ex GST (${aud(o.price * 1.1)} incl. GST)? You'll then pay to confirm the order.`)) return;
     setBusy(o.id);
     try {
       await acceptOffer(o.id);
@@ -108,9 +120,23 @@ function RfqCard({ r, reload }) {
                   ))}
                 </div>
               )}
-              {r.status === "awarded" && <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">Thanks! VaradIQ will contact you to confirm the order, payment and delivery.</p>}
+              {r.status === "awarded" && !r.paid_at && (() => {
+                const won = (offers || []).find((o) => o.status === "accepted");
+                return (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-navy-950 p-4 text-white">
+                    <div>
+                      <p className="font-semibold">Pay to confirm your order</p>
+                      <p className="text-sm text-slate-300">{won ? `${aud(won.price)} + GST ${aud(won.price * 0.1)} = ` : ""}<b className="text-white">{won ? aud(won.price * 1.1) : ""}</b> · secure card payment by Stripe. Production starts once paid.</p>
+                    </div>
+                    <button onClick={pay} disabled={!!busy} className="btn-primary">{busy === "pay" ? "Opening…" : "Pay now"}</button>
+                  </div>
+                );
+              })()}
+              {r.status === "awarded" && r.paid_at && <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">Paid {aud(r.amount_paid)} incl. GST on {date(r.paid_at)}. Thank you! Your parts are in production; follow them below.</p>}
             </div>
           )}
+          {r.status === "awarded" && <JobTrack rfqId={r.id} />}
+          {["open", "offers", "awarded"].includes(r.status) && <JobQA rfqId={r.id} role="customer" />}
           {r.status === "review" && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">VaradIQ is checking your parts before sending them to workshops. This usually takes less than one working day.</p>}
           {r.status === "open" && <p className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Workshops are pricing your job. We'll email you when offers are ready.</p>}
           <div className="overflow-x-auto">

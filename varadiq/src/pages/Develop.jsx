@@ -96,6 +96,28 @@ const toB64 = (file) =>
     r.readAsDataURL(file);
   });
 
+/** Shrinks a phone photo to at most 1600 px on its long side, as a JPEG (base64 without the prefix). */
+async function shrinkImage(f) {
+  const url = URL.createObjectURL(f);
+  try {
+    const img = await new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = rej;
+      im.src = url;
+    });
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = Object.assign(document.createElement("canvas"), { width: Math.round(img.naturalWidth * k), height: Math.round(img.naturalHeight * k) });
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.88).split(",")[1];
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 const download = (data, name, type) => {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
@@ -117,6 +139,10 @@ export default function Develop({ user }) {
   const [sections, setSections] = useState([]);
   const [rfqOpen, setRfqOpen] = useState(false);
   const file = useRef(null);
+  const photo = useRef(null);
+  const [mode, setMode] = useState("pdf");
+  const [describe, setDescribe] = useState("");
+  const [sketchNote, setSketchNote] = useState("");
 
   const part = parts[sel];
   const update = (patch) => setParts(parts.map((p, i) => (i === sel ? { ...p, ...patch } : p)));
@@ -125,14 +151,32 @@ export default function Develop({ user }) {
     if (!f) return;
     if (f.type && f.type !== "application/pdf") return setReadNote("Please choose a PDF drawing.");
     if (f.size > MAX_PDF_MB * 1e6) return setReadNote(`That PDF is over ${MAX_PDF_MB} MB. Send just the sheets for the parts you need, or reduce the file size.`);
+    return readAny({ pdf: await toB64(f) });
+  };
+  const readImage = async (f) => {
+    if (!f) return;
+    setReadNote("");
+    try {
+      const img = await shrinkImage(f);
+      return readAny({ image: img, imageType: "image/jpeg", description: sketchNote });
+    } catch {
+      setReadNote("That picture couldn't be opened. Use a JPG or PNG photo (on iPhone: Settings → Camera → Formats → Most Compatible).");
+    }
+  };
+  const readText = () => {
+    if (describe.trim().length < 10) return setReadNote("Describe the parts first, e.g. a cone 1500 at the bottom, 400 at the top, 900 high, 8 mm Hardox, qty 2.");
+    return readAny({ description: describe });
+  };
+
+  const readAny = async (payload) => {
     setReading(true);
     setReadNote("");
     try {
-      const res = await fetch("/api/read-drawing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pdf: await toB64(f) }) });
+      const res = await fetch("/api/read-drawing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
-        const msg = { timeout: "The drawing took too long to read. Try a PDF with fewer sheets.", too_large: "That PDF is too large to read.", busy: "The reader is busy. Try again in a minute.", refused: "The AI couldn't read this drawing.", too_many_parts: "The drawing has too many parts to read at once. Try fewer sheets." }[data.error];
-        throw new Error(msg || "The drawing couldn't be read. You can still add parts by hand.");
+        const msg = { timeout: "That took too long to read. Try fewer parts at once.", too_large: "That file is too large to read.", busy: "The reader is busy. Try again in a minute.", refused: "The AI couldn't read this.", too_many_parts: "There are too many parts to read at once. Try fewer.", nothing_to_read: "Add a drawing, a photo or a description first." }[data.error];
+        throw new Error(msg || "That couldn't be read. You can still add parts by hand.");
       }
       const found = (data.parts || []).filter((p) => p.shape !== "other" || !/section|shs|rhs|chs|angle|flat bar/i.test(p.notes)).map((p) => fromDrawing(p, data.assembly));
       const rolled = (data.rolled_sections || []).map((r) => sectionFromDrawing(r, data.assembly));
@@ -143,7 +187,7 @@ export default function Develop({ user }) {
         setReading(false);
         return;
       }
-      if (!found.length) throw new Error("No cones, shells, plates or bent plates were found on this drawing. You can add parts by hand.");
+      if (!found.length) throw new Error("No cones, shells, plates or bent plates were found. Add more detail, or add parts by hand.");
       setParts([...parts, ...found]);
       setSel(parts.length);
       setWarnings(data.warnings || []);
@@ -157,10 +201,10 @@ export default function Develop({ user }) {
     <main className="section py-8">
       <div className="max-w-3xl">
         <p className="text-sm font-semibold uppercase tracking-wide text-brand-600">Develop</p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight">Drawing to flat pattern</h1>
+        <h1 className="mt-1 text-3xl font-bold tracking-tight">Drawing, sketch or words to flat pattern</h1>
         <p className="mt-2 text-slate-600">
-          Upload a PDF drawing. The AI reads each cone, shell, plate and bent plate; you check the values, see it in 3D, click edges to
-          add green, and download the flat pattern as DXF and PDF.
+          Upload a PDF drawing, a photo of a hand sketch, or just describe the parts in words. The AI reads each cone, shell, plate and
+          bent plate; you check the values, see it in 3D, click edges to add green, and download the flat pattern as DXF and PDF.
         </p>
       </div>
 
@@ -190,12 +234,37 @@ export default function Develop({ user }) {
             <p className="font-semibold">1. Read a drawing</p>
             {user ? (
               <>
-                <button disabled={reading} onClick={() => file.current?.click()} className="btn-primary mt-3 w-full">{reading ? "Reading the drawing…" : "Upload PDF drawing"}</button>
-                <input ref={file} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => readPdf(e.target.files[0])} />
-                <p className="mt-2 text-xs text-slate-500">{reading ? "Usually 20–40 seconds." : `PDF up to ${MAX_PDF_MB} MB. Values are suggestions: check each one.`}</p>
+                <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-xs font-semibold" role="tablist" aria-label="How to read">
+                  {[["pdf", "PDF"], ["photo", "Photo / sketch"], ["text", "Describe"]].map(([k, v]) => (
+                    <button key={k} role="tab" aria-selected={mode === k} onClick={() => { setMode(k); setReadNote(""); }} className={`rounded-md px-1 py-1.5 ${mode === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>{v}</button>
+                  ))}
+                </div>
+                {mode === "pdf" && (
+                  <>
+                    <button disabled={reading} onClick={() => file.current?.click()} className="btn-primary mt-3 w-full">{reading ? "Reading the drawing…" : "Upload PDF drawing"}</button>
+                    <input ref={file} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => readPdf(e.target.files[0])} />
+                    <p className="mt-2 text-xs text-slate-500">{reading ? "Usually 20–40 seconds." : `PDF up to ${MAX_PDF_MB} MB. Values are suggestions: check each one.`}</p>
+                  </>
+                )}
+                {mode === "photo" && (
+                  <>
+                    <p className="mt-2 text-xs text-slate-600">No CAD? Take a photo of a hand sketch with the sizes written on it.</p>
+                    <textarea className="input mt-2 text-sm" rows={2} value={sketchNote} onChange={(e) => setSketchNote(e.target.value)} placeholder="Optional: material, thickness, quantity, e.g. 6 mm mild steel, qty 4" aria-label="Notes for the sketch" />
+                    <button disabled={reading} onClick={() => photo.current?.click()} className="btn-primary mt-2 w-full">{reading ? "Reading the sketch…" : "📷 Photo or picture of sketch"}</button>
+                    <input ref={photo} type="file" accept="image/*" className="hidden" onChange={(e) => readImage(e.target.files[0])} />
+                    <p className="mt-2 text-xs text-slate-500">Tip: write every size clearly and photograph it flat, in good light.</p>
+                  </>
+                )}
+                {mode === "text" && (
+                  <>
+                    <textarea className="input mt-2 text-sm" rows={5} value={describe} onChange={(e) => setDescribe(e.target.value)} placeholder={"e.g. 2 cones in 8 mm Hardox 450: 1500 diameter at the bottom, 400 at the top, 900 high.\n4 brackets in 10 mm mild steel, 300 long, bent 90° with legs 120 and 80."} aria-label="Describe the parts" />
+                    <button disabled={reading} onClick={readText} className="btn-primary mt-2 w-full">{reading ? "Making parts…" : "Make the parts"}</button>
+                    <p className="mt-2 text-xs text-slate-500">Anything you leave out is marked so you can fill it in.</p>
+                  </>
+                )}
               </>
             ) : (
-              <p className="mt-2 text-sm text-slate-600">Sign in to let the AI read drawings. You can still add parts by hand below.</p>
+              <p className="mt-2 text-sm text-slate-600">Sign in to let the AI read a drawing, a sketch or your description. You can still add parts by hand below.</p>
             )}
             {readNote && <p className="mt-2 text-sm text-red-700" role="alert">{readNote}</p>}
           </div>

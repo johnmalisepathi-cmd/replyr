@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { RFQ_STATUS, QUOTE_STATUS, adminMargin, adminRfqs, aud, inviteWorkshops, ownFileLink, quoteFileLink, releaseOffers, setRfqStatus } from "../lib/rfq.js";
+import { RFQ_STATUS, QUOTE_STATUS, adminMargin, adminRfqs, aud, inviteWorkshops, markWorkshopPaid, ownFileLink, quoteFileLink, releaseOffers, setRfqStatus } from "../lib/rfq.js";
+import JobQA from "./JobQA.jsx";
+import JobTrack from "./JobTrack.jsx";
 
 // Admin: every request for quote. Send it to matching workshops, see their
 // prices, add VaradIQ's margin and release offers to the customer.
@@ -160,6 +162,22 @@ function RfqAdminCard({ r, suppliers, margin, reload }) {
           )}
         </div>
       )}
+      {r.status === "awarded" && (() => {
+        const won = (r.supplier_quotes || []).find((q) => q.status === "accepted");
+        return (
+          <div className="mt-4 space-y-3">
+            <div className="grid gap-2 rounded-xl bg-slate-50 p-4 text-sm sm:grid-cols-4">
+              <div><p className="text-xs text-slate-500">Customer pays (incl. GST)</p><p className="font-bold">{won ? aud(won.customer_price * 1.1) : "-"}</p></div>
+              <div><p className="text-xs text-slate-500">Paid</p><p className={`font-bold ${r.paid_at ? "text-emerald-700" : "text-amber-700"}`}>{r.paid_at ? `${aud(r.amount_paid)} · ${new Date(r.paid_at).toLocaleDateString("en-AU")}` : "Not yet"}</p></div>
+              <div><p className="text-xs text-slate-500">Pay {won?.suppliers?.company || "workshop"} (ex GST)</p><p className="font-bold">{won ? aud(won.total) : "-"}</p></div>
+              <div><p className="text-xs text-slate-500">VaradIQ margin (ex GST)</p><p className="font-bold text-emerald-700">{won ? aud(won.customer_price - won.total) : "-"}</p></div>
+              <label className="flex items-center gap-2 sm:col-span-4"><input type="checkbox" checked={!!r.supplier_paid_at} onChange={act("wpaid", async () => { await markWorkshopPaid(r.id, !r.supplier_paid_at); return r.supplier_paid_at ? "Marked workshop not paid" : "Marked workshop paid ✓"; })} /> Workshop paid{r.supplier_paid_at ? ` on ${new Date(r.supplier_paid_at).toLocaleDateString("en-AU")}` : ""}</label>
+            </div>
+            <JobTrack rfqId={r.id} canEdit />
+          </div>
+        );
+      })()}
+      {["open", "offers", "awarded"].includes(r.status) && <div className="mt-4"><JobQA rfqId={r.id} role="admin" /></div>}
       <div className="mt-3 flex items-center justify-between">
         {msg ? <p className="text-sm text-slate-700" role="status">{msg}</p> : <span />}
         {!["cancelled", "awarded"].includes(r.status) && <button onClick={cancel} className="text-sm text-slate-500 hover:text-red-600">Cancel request</button>}

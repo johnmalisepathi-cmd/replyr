@@ -101,6 +101,19 @@ const SCHEMA = {
   },
 };
 
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+const SKETCH_RULES = `This is a photo or scan of a hand sketch or marked-up picture, not a CAD drawing.
+- Read handwritten dimensions carefully. Sketches are often not to scale: use the written numbers, never measure the picture.
+- If a dimension is missing, use null and say exactly which one in warnings (e.g. "P1: thickness not given").
+- If a number is hard to read, give your best reading, set confidence to "low" and say so in warnings.
+- Name parts P1, P2… unless the sketch names them.`;
+
+const DESCRIPTION_RULES = `There is no drawing: the customer has described the parts in words.
+- Turn the description into parts with the dimensions given. Words like "a cone 1500 at the bottom, 400 at the top, 900 high, 8 mm Hardox" are enough.
+- Use null for anything not stated and list it in warnings so the customer can fill it in. Never invent dimensions.
+- Name parts P1, P2… unless the description names them.`;
+
 const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. Put curved (rolled) SHS, RHS, CHS, angles and flat bars in rolled_sections, not in parts. Use "other" for anything else (straight sections, machined parts, fasteners) and describe it in notes.
 
 Rules:
@@ -119,9 +132,21 @@ export default async function handler(req, res) {
   const origin = req.headers.origin;
   if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: "Not allowed" });
 
-  const pdf = typeof req.body?.pdf === "string" ? req.body.pdf.replace(/^data:application\/pdf;base64,/, "") : "";
-  if (!pdf || !/^[A-Za-z0-9+/=]+$/.test(pdf.slice(0, 200))) return res.status(400).json({ error: "no_pdf" });
-  if ((pdf.length * 3) / 4 > MAX_PDF_BYTES) return res.status(413).json({ error: "too_large" });
+  // One of: a PDF drawing, a photo/scan of a sketch, a typed description, or an image plus a description.
+  const b64 = (v) => (typeof v === "string" ? v.replace(/^data:[^;]+;base64,/, "") : "");
+  const pdf = b64(req.body?.pdf);
+  const image = b64(req.body?.image);
+  const imageType = IMAGE_TYPES.includes(req.body?.imageType) ? req.body.imageType : "image/jpeg";
+  const description = typeof req.body?.description === "string" ? req.body.description.trim().slice(0, 4000) : "";
+  const ok64 = (v) => /^[A-Za-z0-9+/=]+$/.test(v.slice(0, 200));
+  if (!pdf && !image && description.length < 10) return res.status(400).json({ error: "nothing_to_read" });
+  if ((pdf && !ok64(pdf)) || (image && !ok64(image))) return res.status(400).json({ error: "bad_file" });
+  if (((pdf || image).length * 3) / 4 > MAX_PDF_BYTES) return res.status(413).json({ error: "too_large" });
+  const content = [];
+  if (pdf) content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } });
+  if (image) content.push({ type: "image", source: { type: "base64", media_type: imageType, data: image } });
+  content.push({ type: "text", text: pdf ? PROMPT : image ? `${PROMPT}\n\n${SKETCH_RULES}` : `${PROMPT}\n\n${DESCRIPTION_RULES}` });
+  if (description) content.push({ type: "text", text: `The customer's description${pdf || image ? " (read it together with the drawing)" : ""}:\n<description>\n${description}\n</description>` });
 
   try {
     const response = await client.beta.messages.create({
@@ -133,10 +158,7 @@ export default async function handler(req, res) {
       messages: [
         {
           role: "user",
-          content: [
-            { type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } },
-            { type: "text", text: PROMPT },
-          ],
+          content,
         },
       ],
     });
