@@ -36,7 +36,7 @@ const SCHEMA = {
           arc_angle_deg: { type: ["number", "null"], description: "360 for a full ring" },
           chord_mm: { type: ["number", "null"] },
           rise_mm: { type: ["number", "null"] },
-          orientation: { type: "string", description: "e.g. 'hard way', 'easy way', 'leg out', 'leg in', or empty" },
+          orientation: { type: "string", description: "e.g. 'hard way', 'easy way', 'toe in', 'toe out' (also written leg in / leg out), or empty" },
           notes: { type: "string" },
           confidence: { type: "string", enum: ["high", "medium", "low"] },
         },

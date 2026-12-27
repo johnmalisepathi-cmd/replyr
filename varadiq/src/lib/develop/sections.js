@@ -104,7 +104,7 @@ export function sectionProps(type, size, orient) {
   const c = (radial * t * (radial / 2) + (axial - t) * t * (t / 2)) / area;
   const legIn = orient?.startsWith("in");
   // "Leg out": the radial leg points away from the centre, so the heel is on the inside.
-  return { area, depth: radial, fromInside: legIn ? radial - c : c, centroid: c, desc: `${legIn ? "leg in (toe to centre)" : "leg out (toe away from centre)"}, ${radial} leg radial` };
+  return { area, depth: radial, fromInside: legIn ? radial - c : c, centroid: c, desc: `${legIn ? "toe in (toe points to centre)" : "toe out (toe points away from centre)"}, ${radial} leg radial`, toe: legIn ? "TOE IN" : "TOE OUT" };
 }
 
 /**
@@ -132,7 +132,7 @@ export function criticalRadius(type, size, orient) {
   } else {
     const legIn = orient?.startsWith("in");
     factor = legIn ? 8 : 5;
-    rule = `${factor} × radial leg (${legIn ? "leg in: toe in compression" : "leg out: toe in tension"})`;
+    rule = `${factor} × radial leg (${legIn ? "toe in: toe in compression" : "toe out: toe in tension"})`;
   }
   const neutral = factor * p.depth;
   return { neutral, inside: Math.max(0, neutral - p.fromInside), factor, rule };
@@ -206,4 +206,36 @@ export function developSection(item) {
 /** A sensible default straight end (unrollable flat) for each end, in mm. */
 export function defaultTail(depth) {
   return Math.max(100, Math.ceil((1.5 * depth) / 10) * 10);
+}
+
+/**
+ * Cross-section outline for drawing: u is measured outward from the inside
+ * face of the roll (0 … depth), v across the section (centred on 0).
+ * Returns { outer, inner } closed polygons (inner may be null).
+ */
+export function sectionOutline(type, size, orient) {
+  const p = sectionProps(type, size, orient);
+  const rect = (u0, u1, v0, v1) => [[u0, v0], [u1, v0], [u1, v1], [u0, v1], [u0, v0]];
+  const circ = (cu, r, n = 40) => Array.from({ length: n + 1 }, (_, i) => [cu + r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]);
+  if (type === "CHS") return { outer: circ(size[0] / 2, size[0] / 2), inner: circ(size[0] / 2, size[0] / 2 - size[1]) };
+  if (type === "FB") {
+    const across = orient === "hard" ? size[1] : size[0];
+    return { outer: rect(0, p.depth, -across / 2, across / 2), inner: null };
+  }
+  if (type === "SHS" || type === "RHS") {
+    const across = type === "SHS" ? size[1] : p.depth === Math.max(size[0], size[1]) ? Math.min(size[0], size[1]) : Math.max(size[0], size[1]);
+    const t = size[2];
+    return { outer: rect(0, p.depth, -across / 2, across / 2), inner: rect(t, p.depth - t, -across / 2 + t, across / 2 - t) };
+  }
+  const legs = type === "EA" ? [size[0], size[0]] : [size[0], size[1]];
+  const t = type === "EA" ? size[1] : size[2];
+  const R = p.depth;
+  const A = R === Math.max(...legs) ? Math.min(...legs) : Math.max(...legs);
+  const legIn = orient?.startsWith("in");
+  const h = A / 2;
+  // heel at u = 0 (toe out) or u = R (toe in); the axial leg sits at the heel.
+  const pts = legIn
+    ? [[0, -h], [R, -h], [R, h], [R - t, h], [R - t, -h + t], [0, -h + t], [0, -h]]
+    : [[0, -h], [R, -h], [R, -h + t], [t, -h + t], [t, h], [0, h], [0, -h]];
+  return { outer: pts, inner: null };
 }

@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
 import { SIZES, TYPES, defaultTail, developSection, fromChordRise, parseSize, sectionProps, sizeLabel } from "../lib/develop/sections.js";
 import { rollingPDF } from "../lib/develop/rollingPdf.js";
+import { isoPolys } from "../lib/develop/isoSection.js";
 
 const ORIENT = {
   SHS: [],
   CHS: [],
   RHS: [["hard", "Hard way (long side across bend)"], ["easy", "Easy way (short side across bend)"]],
   FB: [["easy", "Easy way (flat)"], ["hard", "Hard way (on edge)"]],
-  EA: [["out-long", "Leg out (toe away from centre)"], ["in-long", "Leg in (toe to centre)"]],
-  UA: [["out-long", "Leg out, long leg radial"], ["in-long", "Leg in, long leg radial"], ["out-short", "Leg out, short leg radial"], ["in-short", "Leg in, short leg radial"]],
+  EA: [["out-long", "Toe out (toe points away from centre)"], ["in-long", "Toe in (toe points to centre)"]],
+  UA: [["out-long", "Toe out, long leg radial"], ["in-long", "Toe in, long leg radial"], ["out-short", "Toe out, short leg radial"], ["in-short", "Toe in, short leg radial"]],
 };
 let nextId = 1;
 
@@ -54,6 +55,14 @@ export function sectionFromDrawing(r, assy) {
     angle: ring ? 360 : r.arc_angle_deg ?? (viaChord ? Number(viaChord.angle.toFixed(2)) : ""),
     ring,
     qty: r.quantity || 1,
+    ...(() => {
+      const o = String(r.orientation || "").toLowerCase();
+      if ((type === "EA" || type === "UA") && /\b(toe|leg) ?in\b/.test(o)) return { orient: "in-long" };
+      if ((type === "EA" || type === "UA") && /\b(toe|leg) ?out\b/.test(o)) return { orient: "out-long" };
+      if ((type === "RHS" || type === "FB") && /hard|edge/.test(o)) return { orient: "hard" };
+      if ((type === "RHS" || type === "FB") && /easy|flat/.test(o)) return { orient: "easy" };
+      return {};
+    })(),
     notes: [r.orientation, r.notes].filter(Boolean).join(" · "),
     confidence: r.confidence,
   });
@@ -147,9 +156,9 @@ export default function SectionRolling({ items, setItems }) {
               <L label="Radius (mm)"><input type="number" className="input" value={item.radius} onChange={(e) => update({ radius: e.target.value })} /></L>
               <L label="Radius is to the">
                 <select className={`input ${item.radiusUnknown ? "ring-2 ring-amber-400" : ""}`} value={item.radiusTo} onChange={(e) => update({ radiusTo: e.target.value, radiusUnknown: false })}>
-                  <option value="inside">Inside face{item.type === "EA" || item.type === "UA" ? " (heel, leg out)" : ""}</option>
+                  <option value="inside">Inside face{item.type === "EA" || item.type === "UA" ? " (heel, toe out)" : ""}</option>
                   <option value="centre">Centreline</option>
-                  <option value="outside">Outside face{item.type === "EA" || item.type === "UA" ? " (heel, leg in)" : ""}</option>
+                  <option value="outside">Outside face{item.type === "EA" || item.type === "UA" ? " (heel, toe in)" : ""}</option>
                 </select>
               </L>
               <L label="Arc">
@@ -203,6 +212,15 @@ export default function SectionRolling({ items, setItems }) {
                   <p className={`text-sm font-semibold ${r.crit.ok ? "text-emerald-700" : "text-red-700"}`}>{r.crit.ok ? `✓ OK · ${r.crit.margin.toFixed(1)}× the minimum` : "⚠ Too tight: increase the radius or change the section"}</p>
                 </div>
               </div>
+              <div className="mb-4 grid gap-4 md:grid-cols-[1fr_200px]">
+                <IsoView item={item} r={r} />
+                <div className="rounded-xl bg-slate-50 p-4">
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Orientation</p>
+                  <p className="mt-1 text-xl font-bold">{r.p.toe || (r.p.desc ? r.p.desc.split("(")[0] : "Symmetric section")}</p>
+                  {r.p.toe && <p className="text-sm text-slate-600">{r.p.toe === "TOE IN" ? "The toe points to the centre of the roll." : "The toe points away from the centre of the roll."}</p>}
+                  <p className="mt-3 text-xs text-slate-500">The same view is printed on the rolling sheet.</p>
+                </div>
+              </div>
               <div className="grid gap-4 sm:grid-cols-4">
                 <Stat label="Developed length (neutral axis)" value={`${r.developed.toFixed(0)} mm`} />
                 <Stat label="Cut length each" value={`${r.cutEach.toFixed(0)} mm`} sub={`${r.pieces} × ${item.qty} = ${r.pieces * item.qty} pieces`} />
@@ -227,3 +245,30 @@ export default function SectionRolling({ items, setItems }) {
 const L = ({ label, children }) => <label className="block"><span className="label">{label}</span>{children}</label>;
 const Row = ({ k, v }) => <div><dt className="inline text-slate-500">{k}: </dt><dd className="inline font-medium">{v}</dd></div>;
 const Stat = ({ label, value, sub }) => <div><p className="text-xs text-slate-500">{label}</p><p className="text-lg font-bold">{value}</p>{sub && <p className="text-xs text-slate-500">{sub}</p>}</div>;
+
+function IsoView({ item, r }) {
+  const { polys, box, radius } = useMemo(() => isoPolys(item, r), [item, r]);
+  const w = box.maxX - box.minX;
+  const h = box.maxY - box.minY;
+  const pad = Math.max(w, h) * 0.06;
+  const d = (pl) => pl.map((q, j) => `${j ? "L" : "M"}${q[0].toFixed(1)} ${(-q[1]).toFixed(1)}`).join(" ") + "Z";
+  const c = (col) => `rgb(${col.map((v) => Math.round(v * 255)).join(",")})`;
+  return (
+    <div className="rounded-xl bg-gradient-to-b from-slate-50 to-slate-100 p-2">
+      <p className="px-2 pt-1 text-xs font-bold uppercase tracking-wide text-slate-500">Isometric view</p>
+      <svg viewBox={`${box.minX - pad} ${-box.maxY - pad} ${w + 2 * pad} ${h + 2 * pad}`} className="h-56 w-full" role="img" aria-label="Isometric view of the rolled section">
+        {polys.map((p, i) => (
+          <g key={i}>
+            <path d={d(p.pts)} fill={c(p.col)} stroke={c(p.col)} strokeWidth={Math.max(w, h) / 2000} />
+            {p.hole && <path d={d(p.hole)} fill="#f8fafc" />}
+          </g>
+        ))}
+        <defs>
+          <marker id="rArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dc2626" /></marker>
+        </defs>
+        <line x1={radius.from[0]} y1={-radius.from[1]} x2={radius.to[0]} y2={-radius.to[1]} stroke="#dc2626" strokeWidth={Math.max(w, h) / 250} markerEnd="url(#rArrow)" />
+        <text x={radius.from[0]} y={-radius.from[1] + Math.max(w, h) / 22} fontSize={Math.max(w, h) / 28} fontWeight="700" fill="#dc2626">{radius.label}</text>
+      </svg>
+    </div>
+  );
+}

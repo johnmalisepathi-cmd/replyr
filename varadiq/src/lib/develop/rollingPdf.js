@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-import { sizeLabel } from "./sections.js";
+import { sectionOutline, sizeLabel } from "./sections.js";
+import { isoPolys } from "./isoSection.js";
 
 // VaradIQ section rolling sheet (A4 landscape).
 // Page 1: rolling schedule with summary tiles and the cut list.
@@ -30,7 +31,7 @@ const n0 = (v) => Math.round(v).toLocaleString("en-AU");
 const n1 = (v) => (Math.round(v * 10) / 10).toLocaleString("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const mark = (x) => [x.assy, x.name].filter(Boolean).join("-") || "-";
 const refText = (to) => (to === "outside" ? "outside face" : to === "centre" ? "centreline" : "inside face");
-const orientShort = (it, r) => (r.p.desc ? r.p.desc.split(",")[0].replace(/\s*\(.*\)/, "") : "-");
+const orientShort = (it, r) => (r.p.toe ? r.p.toe.toLowerCase() : r.p.desc ? r.p.desc.split(",")[0].replace(/\s*\(.*\)/, "") : "-");
 
 export async function rollingPDF(items, results) {
   const doc = await PDFDocument.create();
@@ -149,20 +150,28 @@ export async function rollingPDF(items, results) {
     let px = M;
     px += pill(p, it.ring ? "FULL RING" : `${r.angle}° ARC`, px, H - 116, true) + 6;
     px += pill(p, r.crit.ok ? "RADIUS OK" : "RADIUS TOO TIGHT", px, H - 116, r.crit.ok) + 6;
-    if (r.pieces > 1) pill(p, `SPLIT: ${r.pieces} PIECES`, px, H - 116, "warn");
+    if (r.pieces > 1) px += pill(p, `SPLIT: ${r.pieces} PIECES`, px, H - 116, "warn") + 6;
+    if (r.p.toe) {
+      const tw3 = F.bold.widthOfTextAtSize(r.p.toe, 9) + 16;
+      round(p, px, H - 120.5, tw3, 16, 8, C.navy);
+      text(p, r.p.toe, px + 8, H - 116, 9, { bold: true, color: C.white });
+    }
 
     // drawing card
     const card = { x: M, y: 44, w: 470, h: H - 44 - 132 };
     round(p, card.x, card.y, card.w, card.h, 10, C.white, C.line);
     text(p, "ROLLED SHAPE", card.x + 14, card.y + card.h - 20, 7.5, { bold: true, color: C.teal });
-    drawArc(p, it, r, { x: card.x + 20, y: card.y + 92, w: card.w - 40, h: card.h - 150 }, text);
+    drawArc(p, it, r, { x: card.x + 20, y: card.y + 150, w: card.w - 40, h: card.h - 205 }, text);
+    // isometric view of the rolled member
+    round(p, card.x + 172, card.y + 12, card.w - 184, 120, 8, C.soft);
+    text(p, "ISOMETRIC VIEW", card.x + 182, card.y + 120, 6.5, { bold: true, color: C.grey });
+    drawIso(p, it, r, { x: card.x + 182, y: card.y + 20, w: card.w - 204, h: 92 });
     // section inset
-    round(p, card.x + 12, card.y + 12, 150, 70, 8, C.soft);
-    text(p, "SECTION / ORIENTATION", card.x + 20, card.y + 70, 6.5, { bold: true, color: C.grey });
-    drawSection(p, it, r, { x: card.x + 20, y: card.y + 18, w: 60, h: 46 });
-    text(p, orientShort(it, r) === "-" ? "Symmetric section" : orientShort(it, r), card.x + 88, card.y + 46, 7, { bold: true });
-    text(p, "Arrow points to the", card.x + 88, card.y + 34, 6.5, { color: C.slate });
-    text(p, "centre of the roll", card.x + 88, card.y + 25, 6.5, { color: C.slate });
+    round(p, card.x + 12, card.y + 12, 150, 120, 8, C.soft);
+    text(p, "SECTION / ORIENTATION", card.x + 20, card.y + 120, 6.5, { bold: true, color: C.grey });
+    drawSection(p, it, r, { x: card.x + 40, y: card.y + 42, w: 80, h: 72 });
+    text(p, r.p.toe || (orientShort(it, r) === "-" ? "Symmetric section" : orientShort(it, r)), card.x + 20, card.y + 32, 8, { bold: true, color: r.p.toe ? C.navy : C.ink });
+    text(p, r.p.toe ? (r.p.toe === "TOE IN" ? "Toe points to the centre" : "Toe points away from centre") : "Blue dot: centre of the roll", card.x + 20, card.y + 21, 6.5, { color: C.slate });
 
     // information table
     const tx = card.x + card.w + 16;
@@ -289,7 +298,7 @@ function drawArc(p, it, r, box, text) {
   }
   // legend
   const lx = box.x + box.w - 150;
-  const ly = box.y - 40;
+  const ly = box.y - 22;
   [["Neutral axis (developed length)", rgb(0.15, 0.39, 0.92), [6, 2, 1.5, 2]], ["Straight end, cut off", rgb(0.85, 0.47, 0.02), [3, 2]], ["Joint between pieces", rgb(0.8, 0.13, 0.13), undefined]].forEach(([s, col, dash], j) => {
     p.drawLine({ start: { x: lx, y: ly + 22 - j * 11 }, end: { x: lx + 18, y: ly + 22 - j * 11 }, thickness: 1.2, color: col, dashArray: dash });
     text(p, s, lx + 24, ly + 19.5 - j * 11, 6.8, { color: rgb(0.28, 0.33, 0.41) });
@@ -297,53 +306,74 @@ function drawArc(p, it, r, box, text) {
 }
 
 // ---------- section cross-section with orientation ----------
+// The section is drawn where it sits on the roll: the centre of the roll is
+// straight below (marked), the inside face is at the bottom, the outside
+// face at the top. For angles the toe is labelled.
 function drawSection(p, it, r, b) {
-  const fill = rgb(0.58, 0.64, 0.72);
-  const edge = rgb(0.06, 0.09, 0.16);
+  const { outer, inner } = sectionOutline(it.type, it.size, it.orient);
+  const us = outer.map((q) => q[0]);
+  const vs = outer.map((q) => q[1]);
+  const depth = Math.max(...us);
+  const across = Math.max(...vs) - Math.min(...vs);
+  const s = Math.min((b.h - 26) / depth, (b.w - 10) / across);
   const cx = b.x + b.w / 2;
-  const arrowY = b.y;
-  // arrow to centre (down)
-  p.drawLine({ start: { x: cx + b.w / 2 + 6, y: b.y + b.h - 6 }, end: { x: cx + b.w / 2 + 6, y: arrowY + 2 }, thickness: 1, color: rgb(0.15, 0.39, 0.92) });
-  [-1, 1].forEach((s) => p.drawLine({ start: { x: cx + b.w / 2 + 6, y: arrowY + 2 }, end: { x: cx + b.w / 2 + 6 + 3 * s, y: arrowY + 7 }, thickness: 1, color: rgb(0.15, 0.39, 0.92) }));
-  const rectAt = (w, h, x, y, c) => p.drawRectangle({ x, y, width: w, height: h, color: c, borderColor: edge, borderWidth: 0.6 });
-  const top = b.y + 6;
-  const avail = b.h - 10;
-  if (it.type === "CHS") {
-    const rr = avail / 2;
-    const t = Math.max(1.2, (it.size[1] / it.size[0]) * avail);
-    p.drawCircle({ x: cx, y: top + rr, size: rr, color: fill, borderColor: edge, borderWidth: 0.6 });
-    p.drawCircle({ x: cx, y: top + rr, size: rr - t, color: rgb(0.96, 0.97, 0.98), borderColor: edge, borderWidth: 0.6 });
-    return;
+  const base = b.y + 22; // inside face
+  const P = ([u, v]) => ({ x: cx + v * s, y: base + u * s });
+  const path = (pl) => pl.map((q, j) => `${j ? "L" : "M"}${(P(q).x - cx).toFixed(2)},${(-(P(q).y - base)).toFixed(2)}`).join(" ") + " Z";
+  const blue = rgb(0.15, 0.39, 0.92);
+  const grey = rgb(0.45, 0.5, 0.58);
+  // inside and outside faces of the roll, as faint curved guide lines
+  [0, depth].forEach((u) => {
+    const y = base + u * s;
+    p.drawSvgPath(`M${-b.w / 2 - 14},6 Q0,-6 ${b.w / 2 + 14},6`, { x: cx, y, borderColor: rgb(0.75, 0.8, 0.86), borderWidth: 0.6, borderDashArray: [3, 2] });
+  });
+  p.drawSvgPath(path(outer), { x: cx, y: base, color: rgb(0.58, 0.64, 0.72), borderColor: rgb(0.06, 0.09, 0.16), borderWidth: 0.7 });
+  if (inner) p.drawSvgPath(path(inner), { x: cx, y: base, color: rgb(0.96, 0.97, 0.98), borderColor: rgb(0.06, 0.09, 0.16), borderWidth: 0.6 });
+  // centre of the roll, straight below
+  const cy = b.y + 4;
+  p.drawLine({ start: { x: cx, y: base - 2 }, end: { x: cx, y: cy + 3 }, thickness: 0.8, color: blue, dashArray: [3, 2] });
+  p.drawCircle({ x: cx, y: cy + 2, size: 2.2, color: blue });
+  p.drawText("CENTRE OF ROLL", { x: cx + 6, y: cy, size: 5.8, color: blue });
+  p.drawText("OUTSIDE", { x: b.x - 4, y: base + depth * s + 3, size: 5.5, color: grey });
+  p.drawText("INSIDE", { x: b.x - 4, y: base - 8, size: 5.5, color: grey });
+  // the face the radius is measured to
+  const refU = it.radiusTo === "outside" ? depth : it.radiusTo === "centre" ? depth / 2 : 0;
+  const ry = base + refU * s;
+  const red2 = rgb(0.8, 0.13, 0.13);
+  p.drawLine({ start: { x: cx - across * s / 2 - 6, y: ry }, end: { x: cx + across * s / 2 + 6, y: ry }, thickness: 1.3, color: red2 });
+  p.drawLine({ start: { x: cx + across * s / 2 + 22, y: cy + 3 }, end: { x: cx + across * s / 2 + 22, y: ry }, thickness: 0.9, color: red2 });
+  [-1, 1].forEach((sg) => p.drawLine({ start: { x: cx + across * s / 2 + 22, y: ry }, end: { x: cx + across * s / 2 + 22 + 2.5 * sg, y: ry - 6 }, thickness: 0.9, color: red2 }));
+  p.drawText(`R${Math.round(Number(it.radius))}`, { x: cx + across * s / 2 + 25, y: (cy + ry) / 2, size: 6.5, color: red2 });
+  // toe label for angles: the free end of the radial leg
+  if (it.type === "EA" || it.type === "UA") {
+    const legIn = it.orient?.startsWith("in");
+    const tip = P([legIn ? 0 : depth, outer[1][1]]);
+    const red = rgb(0.8, 0.13, 0.13);
+    const tx = tip.x - 30;
+    const ty = legIn ? tip.y + 2 : tip.y - 2;
+    p.drawLine({ start: { x: tx + 14, y: ty }, end: { x: tip.x - 2, y: tip.y }, thickness: 0.8, color: red });
+    p.drawText("TOE", { x: tx - 4, y: ty - 2, size: 7, color: red });
   }
-  if (it.type === "SHS" || it.type === "RHS" || it.type === "FB") {
-    const [d0, w0] = it.type === "FB" ? [it.size[0], it.size[1]] : [it.size[0], it.size[1]];
-    const depth = r.p.depth;
-    const across = it.type === "FB" ? (depth === d0 ? w0 : d0) : depth === Math.max(d0, w0) ? Math.min(d0, w0) : Math.max(d0, w0);
-    const s = Math.min(avail / depth, b.w / across);
-    const hw = across * s;
-    const hh = depth * s;
-    const x = cx - hw / 2;
-    rectAt(hw, hh, x, top, fill);
-    if (it.type !== "FB") {
-      const t = Math.max(1.2, it.size[2] * s);
-      rectAt(hw - 2 * t, hh - 2 * t, x + t, top + t, rgb(0.96, 0.97, 0.98));
-    }
-    return;
-  }
-  // angles: radial leg vertical; heel at bottom for leg out, at top for leg in
-  const legIn = it.orient?.startsWith("in");
-  const t0 = it.type === "EA" ? it.size[1] : it.size[2];
-  const radial = r.p.depth;
-  const legs = it.type === "EA" ? [it.size[0], it.size[0]] : [it.size[0], it.size[1]];
-  const axial = radial === Math.max(...legs) ? Math.min(...legs) : Math.max(...legs);
-  const s = Math.min(avail / radial, b.w / axial);
-  const x = cx - (axial * s) / 2;
-  const t = Math.max(1.5, t0 * s);
-  if (legIn) {
-    rectAt(axial * s, t, x, top + radial * s - t, fill);
-    rectAt(t, radial * s, x, top, fill);
-  } else {
-    rectAt(axial * s, t, x, top, fill);
-    rectAt(t, radial * s, x, top, fill);
-  }
+}
+
+// ---------- isometric view: the section swept along the arc, shaded ----------
+function drawIso(p, it, r, b) {
+  const { polys, box } = isoPolys(it, r);
+  const k = Math.min(b.w / (box.maxX - box.minX || 1), b.h / (box.maxY - box.minY || 1));
+  const ox = b.x + (b.w - (box.maxX - box.minX) * k) / 2 - box.minX * k;
+  const oy = b.y + (b.h - (box.maxY - box.minY) * k) / 2 - box.minY * k;
+  const path = (pl) => pl.map((q, j) => `${j ? "L" : "M"}${(q[0] * k).toFixed(2)},${(-q[1] * k).toFixed(2)}`).join(" ") + " Z";
+  polys.forEach((pg) => {
+    const col = rgb(...pg.col);
+    p.drawSvgPath(path(pg.pts), { x: ox, y: oy, color: col, borderColor: col, borderWidth: 0.15 });
+    if (pg.hole) p.drawSvgPath(path(pg.hole), { x: ox, y: oy, color: rgb(0.96, 0.97, 0.98) });
+  });
+  const { radius } = isoPolys(it, r);
+  const red = rgb(0.8, 0.13, 0.13);
+  const f = { x: ox + radius.from[0] * k, y: oy + radius.from[1] * k };
+  const t = { x: ox + radius.to[0] * k, y: oy + radius.to[1] * k };
+  p.drawLine({ start: f, end: t, thickness: 1.2, color: red });
+  const ang = Math.atan2(t.y - f.y, t.x - f.x);
+  [-0.4, 0.4].forEach((da) => p.drawLine({ start: t, end: { x: t.x - 7 * Math.cos(ang + da), y: t.y - 7 * Math.sin(ang + da) }, thickness: 1.2, color: red }));
+  p.drawText(radius.label, { x: f.x - 4, y: f.y - 10, size: 6.8, color: red });
 }
