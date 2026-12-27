@@ -6,6 +6,7 @@ import { BASIS_LABEL, MATERIALS, findGrade, matchMaterial, minRadius } from "../
 import { toDXF, toPDF } from "../lib/develop/exports.js";
 import HolesEditor from "../components/HolesEditor.jsx";
 import SectionRolling, { sectionFromDrawing } from "../components/SectionRolling.jsx";
+import Dispatch from "../components/Dispatch.jsx";
 
 const Viewer3D = lazy(() => import("../components/Viewer3D.jsx"));
 
@@ -162,12 +163,14 @@ export default function Develop({ user }) {
       </div>
 
       <div className="mt-6 flex gap-2 border-b border-slate-200" role="tablist">
-        {[["plate", `Plate parts${parts.length ? ` (${parts.length})` : ""}`], ["sections", `Section rolling${sections.length ? ` (${sections.length})` : ""}`]].map(([k, v]) => (
+        {[["plate", `Plate parts${parts.length ? ` (${parts.length})` : ""}`], ["sections", `Section rolling${sections.length ? ` (${sections.length})` : ""}`], ["dispatch", "Dispatch"]].map(([k, v]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === k ? "border-brand-500 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{v}</button>
         ))}
       </div>
 
-      {tab === "sections" ? (
+      {tab === "dispatch" ? (
+        <div className="mt-6"><Dispatch parts={parts} sections={sections} /></div>
+      ) : tab === "sections" ? (
         <div className="mt-6"><SectionRolling items={sections} setItems={setSections} /></div>
       ) : (
       <div className="mt-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
