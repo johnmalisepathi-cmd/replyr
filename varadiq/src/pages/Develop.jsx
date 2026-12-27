@@ -7,6 +7,7 @@ import { toDXF, toPDF } from "../lib/develop/exports.js";
 import HolesEditor from "../components/HolesEditor.jsx";
 import SectionRolling, { sectionFromDrawing } from "../components/SectionRolling.jsx";
 import Dispatch from "../components/Dispatch.jsx";
+import Outputs from "../components/Outputs.jsx";
 import SendForQuote from "../components/SendForQuote.jsx";
 
 const Viewer3D = lazy(() => import("../components/Viewer3D.jsx"));
@@ -138,6 +139,10 @@ export default function Develop({ user }) {
   const [tab, setTab] = useState("plate");
   const [sections, setSections] = useState([]);
   const [rfqOpen, setRfqOpen] = useState(false);
+  const [assemblies, setAssemblies] = useState({});
+  const [job, setJob] = useState({ title: "", rev: "A" });
+  // Quantities on parts are per assembly; quotes and dispatch need them for the whole job.
+  const jobQty = (list) => list.map((p) => ({ ...p, qty: (Number(p.qty) || 1) * (Number(assemblies[p.assy || ""]?.qty) || 1), _perAssy: Number(p.qty) || 1 }));
   const file = useRef(null);
   const photo = useRef(null);
   const [mode, setMode] = useState("pdf");
@@ -214,16 +219,18 @@ export default function Develop({ user }) {
           <button onClick={() => setRfqOpen(true)} className="btn-primary">Send for quote</button>
         </div>
       )}
-      {rfqOpen && <SendForQuote user={user} parts={parts} sections={sections} onClose={() => setRfqOpen(false)} />}
+      {rfqOpen && <SendForQuote user={user} parts={jobQty(parts)} sections={jobQty(sections)} title={job.title} onClose={() => setRfqOpen(false)} />}
 
       <div className="mt-6 flex gap-2 border-b border-slate-200" role="tablist">
-        {[["plate", `Plate parts${parts.length ? ` (${parts.length})` : ""}`], ["sections", `Section rolling${sections.length ? ` (${sections.length})` : ""}`], ["dispatch", "Dispatch"]].map(([k, v]) => (
+        {[["plate", `Plate parts${parts.length ? ` (${parts.length})` : ""}`], ["sections", `Section rolling${sections.length ? ` (${sections.length})` : ""}`], ["outputs", "Take-off & outputs"], ["dispatch", "Dispatch"]].map(([k, v]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === k ? "border-brand-500 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{v}</button>
         ))}
       </div>
 
-      {tab === "dispatch" ? (
-        <div className="mt-6"><Dispatch parts={parts} sections={sections} /></div>
+      {tab === "outputs" ? (
+        <Outputs parts={parts} sections={sections} assemblies={assemblies} setAssemblies={setAssemblies} job={job} setJob={setJob} onQuote={() => setRfqOpen(true)} />
+      ) : tab === "dispatch" ? (
+        <div className="mt-6"><Dispatch parts={jobQty(parts)} sections={jobQty(sections)} /></div>
       ) : tab === "sections" ? (
         <div className="mt-6"><SectionRolling items={sections} setItems={setSections} /></div>
       ) : (

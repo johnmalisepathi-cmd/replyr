@@ -8,11 +8,11 @@ import { go } from "../lib/router.js";
 
 const STATES = ["WA", "NSW", "VIC", "QLD", "SA", "TAS", "ACT", "NT"];
 
-export default function SendForQuote({ user, parts, sections, onClose }) {
+export default function SendForQuote({ user, parts, sections, title, onClose }) {
   const all = [...parts.map((p) => ({ key: `p${p.id}`, label: [p.assy, p.name].filter(Boolean).join("-") || p.name, sub: p.desc || p.shape.replace("_", " "), qty: p.qty, part: p })), ...sections.map((x) => ({ key: `s${x.id}`, label: [x.assy, x.name].filter(Boolean).join("-") || x.name, sub: `${x.type} rolled`, qty: x.qty, section: x }))];
   const [picked, setPicked] = useState(() => Object.fromEntries(all.map((a) => [a.key, true])));
   const assy = [...new Set([...parts, ...sections].map((x) => x.assy).filter(Boolean))].join(", ");
-  const [form, setForm] = useState({ title: assy ? `Assembly ${assy}` : "", needed_by: "", delivery_suburb: "", delivery_state: "WA", notes: "", contact_name: "", contact_phone: "" });
+  const [form, setForm] = useState({ title: title || (assy ? `Assembly ${assy}` : ""), needed_by: "", delivery_suburb: "", delivery_state: "WA", notes: "", contact_name: "", contact_phone: "" });
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [done, setDone] = useState(null);

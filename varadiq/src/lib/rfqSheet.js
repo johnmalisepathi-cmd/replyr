@@ -8,15 +8,15 @@ import ExcelJS from "exceljs";
 //   How to quote      the three ways to send a price
 // No customer details are included.
 
-const NAVY = "FF0B1220";
-const TEAL = "FF10B981";
-const TEAL_SOFT = "FFE7F8F0";
-const ZEBRA = "FFF4F6F8";
-const YELLOW = "FFFFF4C2";
-const GREY = "FF64748B";
+export const NAVY = "FF0B1220";
+export const TEAL = "FF10B981";
+export const TEAL_SOFT = "FFE7F8F0";
+export const ZEBRA = "FFF4F6F8";
+export const YELLOW = "FFFFF4C2";
+export const GREY = "FF64748B";
 const LINE = "FFD7DEE6";
 const thin = { style: "thin", color: { argb: LINE } };
-const box = { top: thin, left: thin, bottom: thin, right: thin };
+export const box = { top: thin, left: thin, bottom: thin, right: thin };
 const money = '"$"#,##0.00';
 const KIND = { cone: "Cone", cylinder: "Rolled shell", bent: "Bent plate", plate: "Flat plate", section: "Rolled section" };
 
@@ -27,7 +27,7 @@ const COLS = [
   ["Unit price ex GST", 16], ["Line total ex GST", 17], ["Your note", 28], ["Part ID", 10],
 ];
 
-function band(ws, row, text, sub) {
+export function band(ws, row, text, sub) {
   ws.mergeCells(row, 1, row, 14);
   const c = ws.getCell(row, 1);
   c.value = { richText: [{ text: "Varad", font: { bold: true, size: 18, color: { argb: "FFFFFFFF" } } }, { text: "IQ", font: { bold: true, size: 18, color: { argb: TEAL } } }, { text: `   ${text}`, font: { bold: true, size: 13, color: { argb: "FFFFFFFF" } } }] };
@@ -43,7 +43,7 @@ function band(ws, row, text, sub) {
   }
 }
 
-function header(ws, rowNo, labels) {
+export function header(ws, rowNo, labels) {
   const row = ws.getRow(rowNo);
   labels.forEach((l, i) => {
     const c = row.getCell(i + 1);

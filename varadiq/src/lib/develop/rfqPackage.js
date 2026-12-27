@@ -17,6 +17,7 @@ const PROC = {
   section: ["Plate & section rolling"],
 };
 const KIND_NAME = { cone: "Cone", cylinder: "Rolled shell", bent: "Bent plate", plate: "Flat plate", section: "Rolled section" };
+const perimeter = (pts) => pts.reduce((s, q, i) => s + Math.hypot(q[0] - pts[(i + 1) % pts.length][0], q[1] - pts[(i + 1) % pts.length][1]), 0);
 const n0 = (v) => Math.round(Number(v) || 0).toLocaleString("en-AU");
 const safe = (s) => String(s).replace(/[^\w.-]+/g, "_");
 
@@ -64,7 +65,15 @@ export async function buildRfqLines(parts, sections) {
         envelope: `${n0(c.env.L)} × ${n0(c.env.W)} × ${n0(c.env.H)}`,
         symmetric: c.pieces.every((q) => q.sym?.symmetric),
         env: c.env,
+        bend_lines: (pc.bendLines || []).map((b) => b.label),
+        radius_in: kind === "bent" ? c.R : null,
+        k: kind === "bent" ? Math.round(c.K * 1000) / 1000 : null,
+        form: kind === "cone" ? `Ø${p.dLarge} → Ø${p.dSmall} × ${p.height} high (${p.basis} Ø)` : kind === "cylinder" ? `Ø${p.diameter} × ${p.height} high (${p.basis} Ø)` : kind === "bent" ? `${(p.legs || []).map((l) => l.leg_mm).join(" / ")} legs · ${p.length} long` : `${p.length} × ${p.width}`,
+        bevels_text: Object.entries(p.bevels || {}).filter(([, b]) => Number(b?.angle) > 0).map(([e, b]) => `${e}: ${b.angle}°${b.side ? ` ${b.side}` : ""}`).join(", "),
+        notes: p.notes || "",
       },
+      assy: p.assy || "",
+      qty_per_assy: p._perAssy ?? (Number(p.qty) || 1),
       blobs: [
         { name: `${base}.pdf`, type: "application/pdf", data: pdf },
         { name: `${base}.dxf`, type: "application/dxf", data: new TextEncoder().encode(dxf) },
@@ -105,7 +114,14 @@ export async function buildRfqLines(parts, sections) {
         stock_mm: Number(x.stock),
         envelope: `${n0(env.L)} × ${n0(env.W)} × ${n0(env.H)}`,
         env,
+        toe: r.p.toe || r.p.desc || "",
+        arc: x.ring ? "Full ring" : `${x.angle}°`,
+        developed_mm: Math.round(r.cutEach),
+        perimeter_mm: Math.round(perimeter(o.outer)),
+        notes: x.notes || "",
       },
+      assy: x.assy || "",
+      qty_per_assy: x._perAssy ?? (Number(x.qty) || 1),
       blobs: [{ name: `${safe(m)}-rolling-sheet.pdf`, type: "application/pdf", data: pdf }],
     });
   }
