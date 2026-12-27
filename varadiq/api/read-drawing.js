@@ -15,16 +15,40 @@ const num = { type: ["number", "null"] };
 const SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "parts", "warnings"],
+  required: ["title", "assembly", "parts", "rolled_sections", "warnings"],
   properties: {
     title: { type: "string", description: "Drawing title or job name, or an empty string" },
+    assembly: { type: "string", description: "Assembly number / drawing number from the title block, or an empty string" },
+    rolled_sections: {
+      type: "array",
+      description: "Curved (rolled) structural sections: SHS, RHS, CHS/pipe, equal or unequal angle, flat bar.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "section_type", "size", "quantity", "radius_mm", "radius_to", "arc_angle_deg", "chord_mm", "rise_mm", "orientation", "notes", "confidence"],
+        properties: {
+          name: { type: "string", description: "Part mark" },
+          section_type: { type: "string", enum: ["SHS", "RHS", "CHS", "EA", "UA", "FB"] },
+          size: { type: "string", description: "Size as written, e.g. '100x50x4' or '75x75x6'" },
+          quantity: { type: "integer" },
+          radius_mm: { type: ["number", "null"] },
+          radius_to: { type: "string", enum: ["inside", "centreline", "outside", "unknown"] },
+          arc_angle_deg: { type: ["number", "null"], description: "360 for a full ring" },
+          chord_mm: { type: ["number", "null"] },
+          rise_mm: { type: ["number", "null"] },
+          orientation: { type: "string", description: "e.g. 'hard way', 'easy way', 'leg out', 'leg in', or empty" },
+          notes: { type: "string" },
+          confidence: { type: "string", enum: ["high", "medium", "low"] },
+        },
+      },
+    },
     warnings: { type: "array", items: { type: "string" }, description: "Anything unclear, missing or contradictory on the drawing" },
     parts: {
       type: "array",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "shape", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "notes", "confidence"],
+        required: ["name", "shape", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
         properties: {
           name: { type: "string", description: "Part mark or short name, e.g. 'P1 Cone' or 'Side plate'" },
           shape: { type: "string", enum: ["cone", "cylinder", "flat_plate", "bent_plate", "other"] },
@@ -54,6 +78,21 @@ const SCHEMA = {
               },
             },
           },
+          holes: {
+            type: "array",
+            description: "Holes and slots in this part, positioned from the bottom-left corner of its flat shape. Empty if none or not dimensioned.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["diameter_mm", "slot_length_mm", "x_mm", "y_mm"],
+              properties: {
+                diameter_mm: { type: "number" },
+                slot_length_mm: { type: ["number", "null"], description: "Overall slot length, or null for a round hole" },
+                x_mm: { type: "number" },
+                y_mm: { type: "number" },
+              },
+            },
+          },
           notes: { type: "string" },
           confidence: { type: "string", enum: ["high", "medium", "low"] },
         },
@@ -62,7 +101,7 @@ const SCHEMA = {
   },
 };
 
-const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. Use "other" for anything else (sections, machined parts, fasteners) and describe it in notes.
+const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. Put curved (rolled) SHS, RHS, CHS, angles and flat bars in rolled_sections, not in parts. Use "other" for anything else (straight sections, machined parts, fasteners) and describe it in notes.
 
 Rules:
 - Read only what the drawing shows. Use null for any value that is not on the drawing; never guess numbers.

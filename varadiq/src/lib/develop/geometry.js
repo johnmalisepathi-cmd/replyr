@@ -280,21 +280,91 @@ export function develop(part) {
   return developPlate(part);
 }
 
-/** Cut outline, area, cut length and weight of each piece, with green applied. */
-export function finish(dev, green = {}, thickness, density) {
+// ---------- holes and slots ----------
+// A hole is { id: "H1", kind: "round" | "slot", d, length (slot overall), vertical (slot direction), x, y },
+// with x, y measured from the bottom-left corner of the flat pattern (before green).
+
+/** The closed outline of a hole or slot, centred at (cx, cy). */
+export function holeEdges(h, cx, cy) {
+  const r = Number(h.d) / 2;
+  if (!(r > 0)) return [];
+  const L = Number(h.length) || 0;
+  if (h.kind !== "slot" || L <= 2 * r) return [arc(h.id, [cx, cy], r, 0, TAU, true, h.id)];
+  const half = (L - 2 * r) / 2;
+  const u = h.vertical ? [0, 1] : [1, 0];
+  const n = [-u[1], u[0]];
+  const c1 = [cx - u[0] * half, cy - u[1] * half];
+  const c2 = [cx + u[0] * half, cy + u[1] * half];
+  const a = Math.atan2(u[1], u[0]);
+  return [
+    line(h.id, add(c1, mul(n, -r)), add(c2, mul(n, -r)), h.id),
+    arc(h.id, c2, r, a - Math.PI / 2, a + Math.PI / 2, true, h.id),
+    line(h.id, add(c2, mul(n, r)), add(c1, mul(n, r)), h.id),
+    arc(h.id, c1, r, a + Math.PI / 2, a + (3 * Math.PI) / 2, true, h.id),
+  ];
+}
+export function holeArea(h) {
+  const r = Number(h.d) / 2;
+  const L = Number(h.length) || 0;
+  return h.kind === "slot" && L > 2 * r ? Math.PI * r * r + 2 * r * (L - 2 * r) : Math.PI * r * r;
+}
+export const holeLabel = (h) => (h.kind === "slot" && Number(h.length) > Number(h.d) ? `${h.d} x ${h.length} slot${h.vertical ? " (vert.)" : ""}` : `Ø${h.d}`);
+
+// ---------- symmetry ----------
+const near = (a, b, tol = 0.5) => Math.abs(Number(a) - Number(b)) <= tol;
+
+/**
+ * Whether a flat piece looks the same when turned over, so the operator can't
+ * load it the wrong way. Checks the green on opposite edges, the holes and
+ * the bend-line positions about the vertical and horizontal centre lines.
+ * Returns { symmetric, about: "vertical" | "horizontal" | "both" | null }.
+ */
+export function symmetry(piece, kind) {
+  const g = (id) => Number(piece.green?.[id]) || 0;
+  const ids = piece.edges.map((e) => e.id);
+  const W = piece.nominal.w;
+  const H = piece.nominal.h;
+  const holes = piece.holes || [];
+  const sameHoles = (mirror) => holes.every((h) => holes.some((o) => near(o.d, h.d) && near(o.length || 0, h.length || 0) && !!o.vertical === !!h.vertical && o.kind === h.kind && mirror(h, o)));
+  const bendsMirror = (piece.bendLines || []).every((b) => (piece.bendLines || []).some((o) => near(o.x, W - b.x)));
+  let vertical;
+  let horizontal;
+  if (kind === "cone") {
+    // A cone segment can only be turned over about its centre radial line.
+    vertical = near(g("seamA"), g("seamB")) && holes.length === 0;
+    horizontal = false;
+  } else {
+    const [bottom, right, top, left] = ids;
+    vertical = near(g(left), g(right)) && bendsMirror && sameHoles((h, o) => near(o.x, W - h.x) && near(o.y, h.y));
+    horizontal = near(g(top), g(bottom)) && sameHoles((h, o) => near(o.y, H - h.y) && near(o.x, h.x));
+  }
+  return { symmetric: vertical || horizontal, about: vertical && horizontal ? "both" : vertical ? "vertical" : horizontal ? "horizontal" : null };
+}
+
+/**
+ * Cut outline, holes, area, cut length and weight of each piece, with green
+ * applied. holes apply to single-piece parts (flat, bent, one-piece shell).
+ */
+export function finish(dev, green = {}, thickness, density, holes = []) {
   const t = Number(thickness) || 0;
   return dev.pieces.map((pc, i) => {
     const g = green[i] || {};
     const cut = offsetLoop(pc.edges, g);
-    const area = loopArea(cut);
-    return {
+    const nominal = bbox(pc.edges);
+    const hs = dev.pieces.length === 1 ? holes.filter((h) => Number(h.d) > 0) : [];
+    const holeCuts = hs.map((h) => ({ ...h, edges: holeEdges(h, nominal.minX + Number(h.x), nominal.minY + Number(h.y)) }));
+    const area = loopArea(cut) - hs.reduce((s, h) => s + holeArea(h), 0);
+    const piece = {
       ...pc,
       green: g,
       cut,
+      nominal,
+      holes: holeCuts,
       area,
-      cutLength: cut.reduce((s, e) => s + edgeLength(e), 0),
+      cutLength: cut.reduce((s, e) => s + edgeLength(e), 0) + holeCuts.reduce((s, h) => s + h.edges.reduce((q, e) => q + edgeLength(e), 0), 0),
       box: bbox(cut),
       weight: (area / 1e6) * (t / 1000) * density,
     };
+    return { ...piece, sym: symmetry(piece, dev.kind) };
   });
 }

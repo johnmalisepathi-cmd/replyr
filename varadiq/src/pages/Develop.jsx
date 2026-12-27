@@ -4,10 +4,19 @@ import SignInBox from "../components/SignInBox.jsx";
 import { defaultK, develop, finish } from "../lib/develop/geometry.js";
 import { BASIS_LABEL, MATERIALS, findGrade, matchMaterial, minRadius } from "../lib/develop/materials.js";
 import { toDXF, toPDF } from "../lib/develop/exports.js";
+import HolesEditor from "../components/HolesEditor.jsx";
+import SectionRolling, { sectionFromDrawing } from "../components/SectionRolling.jsx";
 
 const Viewer3D = lazy(() => import("../components/Viewer3D.jsx"));
 
 const SHAPES = { cone: "Cone", cylinder: "Cylinder / shell", flat_plate: "Flat plate", bent_plate: "Bent plate" };
+// Parts are worked through in groups: all cones first, then rolled shells, bent and flat plates.
+const GROUPS = [
+  ["cone", "Cones", "Develop, split into segments, add green"],
+  ["cylinder", "Plate rolling (shells)", "Strakes, segments, bevels"],
+  ["bent_plate", "Bending (press brake)", "Flat pattern, bend direction, holes"],
+  ["flat_plate", "Laser only (flat)", "Straight to laser: holes, green"],
+];
 const MAX_PDF_MB = 3;
 let nextId = 1;
 
@@ -37,13 +46,17 @@ function blankPart(shape = "cone") {
     segments: 1,
     green: {},
     greenAll: true,
+    assy: "",
+    desc: "",
+    holes: [],
+    bevels: {},
     notes: "",
     confidence: null,
   };
 }
 
 /** A part read off a drawing by the AI, turned into an editable part. */
-function fromDrawing(p) {
+function fromDrawing(p, assy) {
   const shape = SHAPES[p.shape] ? p.shape : "flat_plate";
   const base = blankPart(shape);
   const mat = matchMaterial(p.material, p.grade);
@@ -65,6 +78,8 @@ function fromDrawing(p) {
     width: v(p.width_mm, ""),
     insideRadius: v(p.inside_radius_mm, ""),
     legs: legs.length >= 2 ? legs : base.legs,
+    assy: assy || "",
+    holes: (p.holes || []).map((h, i) => ({ id: `H${i + 1}`, kind: h.slot_length_mm ? "slot" : "round", d: h.diameter_mm, length: h.slot_length_mm || "", vertical: false, x: h.x_mm, y: h.y_mm })),
     notes: p.notes || "",
     confidence: p.confidence,
     otherShape: p.shape === "other",
@@ -96,6 +111,8 @@ export default function Develop({ user }) {
   const [reading, setReading] = useState(false);
   const [readNote, setReadNote] = useState("");
   const [warnings, setWarnings] = useState([]);
+  const [tab, setTab] = useState("plate");
+  const [sections, setSections] = useState([]);
   const file = useRef(null);
 
   const part = parts[sel];
@@ -114,7 +131,15 @@ export default function Develop({ user }) {
         const msg = { timeout: "The drawing took too long to read. Try a PDF with fewer sheets.", too_large: "That PDF is too large to read.", busy: "The reader is busy. Try again in a minute.", refused: "The AI couldn't read this drawing.", too_many_parts: "The drawing has too many parts to read at once. Try fewer sheets." }[data.error];
         throw new Error(msg || "The drawing couldn't be read. You can still add parts by hand.");
       }
-      const found = (data.parts || []).map(fromDrawing);
+      const found = (data.parts || []).filter((p) => p.shape !== "other" || !/section|shs|rhs|chs|angle|flat bar/i.test(p.notes)).map((p) => fromDrawing(p, data.assembly));
+      const rolled = (data.rolled_sections || []).map((r) => sectionFromDrawing(r, data.assembly));
+      if (rolled.length) setSections([...sections, ...rolled]);
+      if (!found.length && rolled.length) {
+        setWarnings(data.warnings || []);
+        setTab("sections");
+        setReading(false);
+        return;
+      }
       if (!found.length) throw new Error("No cones, shells, plates or bent plates were found on this drawing. You can add parts by hand.");
       setParts([...parts, ...found]);
       setSel(parts.length);
@@ -136,6 +161,15 @@ export default function Develop({ user }) {
         </p>
       </div>
 
+      <div className="mt-6 flex gap-2 border-b border-slate-200" role="tablist">
+        {[["plate", `Plate parts${parts.length ? ` (${parts.length})` : ""}`], ["sections", `Section rolling${sections.length ? ` (${sections.length})` : ""}`]].map(([k, v]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === k ? "border-brand-500 text-slate-900" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{v}</button>
+        ))}
+      </div>
+
+      {tab === "sections" ? (
+        <div className="mt-6"><SectionRolling items={sections} setItems={setSections} /></div>
+      ) : (
       <div className="mt-6 grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
         {/* LEFT: drawing + parts */}
         <aside className="space-y-4">
@@ -156,16 +190,30 @@ export default function Develop({ user }) {
 
           <div className="card p-4">
             <p className="font-semibold">2. Parts</p>
-            <ul className="mt-3 space-y-1">
-              {parts.map((p, i) => (
-                <li key={p.id}>
-                  <button onClick={() => setSel(i)} className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${i === sel ? "bg-navy-950 text-white" : "hover:bg-slate-100"}`}>
-                    <span className="truncate">{p.name} · {SHAPES[p.shape]}</span>
-                    {p.confidence && p.confidence !== "high" && <span className="ml-2 shrink-0 rounded bg-amber-100 px-1.5 text-xs text-amber-800">check</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {parts.length === 0 && <p className="mt-2 text-sm text-slate-500">None yet.</p>}
+            {GROUPS.map(([shape, label]) => {
+              const inGroup = parts.map((p, i) => [p, i]).filter(([p]) => p.shape === shape);
+              if (!inGroup.length) return null;
+              const done = inGroup.filter(([p]) => p.checked).length;
+              return (
+                <div key={shape} className="mt-3">
+                  <p className="flex items-center justify-between text-xs font-bold uppercase tracking-wide text-slate-500">
+                    <span>{label} · {inGroup.length}</span>
+                    <span className={done === inGroup.length ? "text-emerald-600" : ""}>{done}/{inGroup.length} done</span>
+                  </p>
+                  <ul className="mt-1 space-y-1">
+                    {inGroup.map(([p, i]) => (
+                      <li key={p.id}>
+                        <button onClick={() => setSel(i)} className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${i === sel ? "bg-navy-950 text-white" : "hover:bg-slate-100"}`}>
+                          <span className="truncate">{p.checked ? "✓ " : ""}{[p.assy, p.name].filter(Boolean).join("-")}</span>
+                          {p.confidence && p.confidence !== "high" && !p.checked && <span className="ml-2 shrink-0 rounded bg-amber-100 px-1.5 text-xs text-amber-800">check</span>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
             <p className="mt-3 text-xs font-semibold text-slate-500">Add by hand</p>
             <div className="mt-1 flex flex-wrap gap-1.5">
               {Object.entries(SHAPES).map(([k, v]) => (
@@ -186,6 +234,7 @@ export default function Develop({ user }) {
           <div className="card flex min-h-[300px] items-center justify-center p-8 text-center text-slate-500">Upload a drawing or add a part to start.</div>
         )}
       </div>
+      )}
     </main>
   );
 }
@@ -205,7 +254,7 @@ function PartEditor({ part, update, remove }) {
     try {
       const dev = develop({ ...part, insideRadius: R, k: K });
       const green = part.greenAll ? Object.fromEntries(dev.pieces.map((_, i) => [i, part.green[0] || {}])) : part.green;
-      return { dev, pieces: finish(dev, green, t, density) };
+      return { dev, pieces: finish(dev, green, t, density, part.shape === "cone" ? [] : part.holes) };
     } catch (e) {
       return { error: e.message };
     }
@@ -216,20 +265,28 @@ function PartEditor({ part, update, remove }) {
   const edgeObj = pc?.edges.find((e) => e.id === edge);
   const setGreen = (mm) => update({ green: { ...part.green, [pieceIdx]: { ...(part.green[pieceIdx] || {}), [edge]: mm } } });
   const totalWeight = result.pieces ? result.pieces.reduce((s, p) => s + p.weight, 0) * (Number(part.qty) || 1) : 0;
-  const info = { mark: part.name, grade: part.grade, thickness: t, qty: part.qty };
-  const fileBase = `${part.name}-${part.grade}-${t}mm`.replace(/[^\w.-]+/g, "_");
+  const info = { assy: part.assy, part: part.name, desc: part.desc, grade: part.grade, thickness: t, qty: part.qty, bevels: part.bevels, ga: result.dev ? { kind: result.dev.kind, dims: result.dev.dims, t, segments: Number(part.segments) || 1, holes: part.shape === "cone" ? [] : part.holes } : null };
+  const fileBase = `${[part.assy, part.name].filter(Boolean).join("-")}-${part.grade}-${t}mm`.replace(/[^\w.-]+/g, "_");
+  const rolled = part.shape === "cone" || part.shape === "cylinder";
+  const bevel = part.bevels?.[edge] || { angle: 0, land: 2, side: "outside" };
+  const setBevel = (patch) => update({ bevels: { ...part.bevels, [edge]: { ...bevel, ...patch } } });
 
   return (
     <section className="space-y-4">
       <div className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <input className="input w-36 font-semibold" value={part.name} onChange={set("name")} aria-label="Part mark" />
+            <input className="input w-28" value={part.assy} onChange={set("assy")} placeholder="Assy No." aria-label="Assembly number" />
+            <input className="input w-28 font-semibold" value={part.name} onChange={set("name")} placeholder="Part No." aria-label="Part number" />
+            <input className="input w-44" value={part.desc} onChange={set("desc")} placeholder="Description" aria-label="Description" />
             <select className="input w-44" value={part.shape} onChange={set("shape")} aria-label="Shape">
               {Object.entries(SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </div>
-          <button onClick={remove} className="text-sm text-slate-500 hover:text-red-600">Remove part</button>
+          <div className="flex items-center gap-3">
+            <button onClick={() => update({ checked: !part.checked })} className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${part.checked ? "bg-emerald-600 text-white" : "border border-slate-300"}`}>{part.checked ? "✓ Done" : "Mark as done"}</button>
+            <button onClick={remove} className="text-sm text-slate-500 hover:text-red-600">Remove</button>
+          </div>
         </div>
         {part.otherShape && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">The drawing shows this as another kind of part ({part.notes}). Pick the closest shape or remove it.</p>}
         {part.confidence && part.confidence !== "high" && <p className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-900">The AI wasn't fully sure about this part ({part.confidence} confidence). Check every value against the drawing.</p>}
@@ -333,6 +390,8 @@ function PartEditor({ part, update, remove }) {
         {part.notes && !part.otherShape && <p className="mt-3 text-xs text-slate-500">Drawing notes: {part.notes}</p>}
       </div>
 
+      {part.shape !== "cone" && <HolesEditor holes={part.holes} onChange={(holes) => update({ holes })} note={part.shape === "cylinder" && Number(part.segments) > 1 ? "Holes are placed on one-piece shells only." : ""} />}
+
       {result.error ? (
         <p className="card p-5 text-sm text-red-700" role="alert">{result.error}</p>
       ) : (
@@ -347,7 +406,10 @@ function PartEditor({ part, update, remove }) {
             </div>
             <div className="card p-4">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <p className="font-semibold">Flat pattern{result.pieces.length > 1 ? `: ${pc.name}` : ""}</p>
+                <p className="font-semibold">
+                  Flat pattern{result.pieces.length > 1 ? `: ${pc.name}` : ""}
+                  <span className={`ml-2 rounded px-1.5 py-0.5 text-xs font-bold ${pc.sym?.symmetric ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>{pc.sym?.symmetric ? "SYMMETRICAL" : "NOT SYMMETRICAL"}</span>
+                </p>
                 {result.pieces.length > 1 && (
                   <div className="flex gap-1">
                     {result.pieces.map((_, i) => <button key={i} onClick={() => setPiece(i)} className={`h-7 w-7 rounded-md text-xs ${i === piece ? "bg-navy-950 text-white" : "bg-slate-100"}`}>{i + 1}</button>)}
@@ -363,9 +425,27 @@ function PartEditor({ part, update, remove }) {
                   ))}
                   <input type="number" min="0" className="input w-24" value={pc.green?.[edge] ?? 0} onChange={(e) => setGreen(e.target.value)} aria-label="Green in mm" />
                   <button onClick={() => setEdge(null)} className="ml-auto text-sm text-slate-500">Done</button>
+                  {rolled && (
+                    <div className="flex w-full flex-wrap items-center gap-2 border-t border-amber-200 pt-2">
+                      <span className="text-sm font-semibold">Weld bevel:</span>
+                      {[0, 30, 37.5, 45].map((a) => (
+                        <button key={a} onClick={() => setBevel({ angle: a })} className={`rounded-md border px-2.5 py-1 text-sm ${Number(bevel.angle) === a ? "border-red-600 bg-red-600 text-white" : "border-slate-300 bg-white"}`}>{a ? `${a}°` : "None"}</button>
+                      ))}
+                      {Number(bevel.angle) > 0 && (
+                        <>
+                          <label className="text-sm">land <input type="number" min="0" className="input ml-1 inline w-16" value={bevel.land} onChange={(e) => setBevel({ land: e.target.value })} /> mm</label>
+                          <select className="input w-32" value={bevel.side} onChange={(e) => setBevel({ side: e.target.value })} aria-label="Bevel side">
+                            <option value="outside">Outside</option>
+                            <option value="inside">Inside</option>
+                            <option value="both">Both (X prep)</option>
+                          </select>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
-                <p className="mt-3 text-sm text-slate-600">👆 Click any edge to add green.</p>
+                <p className="mt-3 text-sm text-slate-600">👆 Click any edge to add green{rolled ? " or a weld bevel" : ""}.</p>
               )}
               {result.pieces.length > 1 && (
                 <label className="mt-2 flex items-center gap-2 text-sm text-slate-600">

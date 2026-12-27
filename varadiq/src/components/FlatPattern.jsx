@@ -29,6 +29,18 @@ export default function FlatPattern({ piece, selected, onPick, height = 340 }) {
           <text x={bl.b[0] + px(4)} y={-bl.b[1] + px(14)} fontSize={px(12)} fill="#2563eb">{bl.label}</text>
         </g>
       ))}
+      {(piece.holes || []).map((h) => {
+        const pts = h.edges.flatMap((e) => edgePoints(e, 2 / k));
+        if (!pts.length) return null;
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        return (
+          <g key={h.id} pointerEvents="none">
+            <path d={pts.map((p, j) => `${j ? "L" : "M"}${p[0]} ${-p[1]}`).join(" ") + " Z"} fill="#fff" stroke="#0f172a" strokeWidth={px(1.5)} />
+            <text x={Math.max(...xs) + px(3)} y={-Math.max(...ys) - px(2)} fontSize={px(12)} fontWeight="700" fill="#b91c1c">{h.id}</text>
+          </g>
+        );
+      })}
       {piece.edges.map((e) => {
         const pts = edgePoints(e, 3 / k);
         const mid = pts[Math.floor(pts.length / 2)];
