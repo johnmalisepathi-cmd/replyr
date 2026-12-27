@@ -15,6 +15,8 @@ import Quote from "./pages/Quote.jsx";
 import Suppliers from "./pages/Suppliers.jsx";
 import Admin from "./pages/Admin.jsx";
 import { isAdmin } from "./lib/market.js";
+import { twoStepStatus } from "./lib/twoStep.js";
+import { TwoStepGate } from "./components/TwoStep.jsx";
 // The engineering tools load only when opened (3D and PDF libraries are large).
 const Develop = lazy(() => import("./pages/Develop.jsx"));
 const Planner = lazy(() => import("./pages/Planner.jsx"));
@@ -34,8 +36,14 @@ export default function App() {
   const waiting = !authReady || (!market && !!user && (sync === "idle" || sync === "loading"));
   const [admin, setAdmin] = useState(false);
   useEffect(() => {
-    if (user) isAdmin().then(setAdmin);
+    if (user) isAdmin().then(setAdmin).catch(() => setAdmin(false));
     else setAdmin(false);
+  }, [user]);
+  // Two-step sign-in: after the sign-in email, ask for the authenticator code.
+  const [needsCode, setNeedsCode] = useState(false);
+  useEffect(() => {
+    if (!user) return setNeedsCode(false);
+    twoStepStatus().then((s) => setNeedsCode(s.needsCode)).catch(() => setNeedsCode(false));
   }, [user]);
   const blocked = !waiting && !profile && NEEDS_PROFILE.some((p) => route.startsWith(p));
   setCurrentLocale(profile);
@@ -46,7 +54,8 @@ export default function App() {
   }, [blocked]);
 
   let page;
-  if (blocked) page = null;
+  if (needsCode && route !== "/privacy") page = <TwoStepGate onDone={() => { setNeedsCode(false); isAdmin().then(setAdmin); }} signOut={async () => { await signOut(); go("/"); }} />;
+  else if (blocked) page = null;
   else if (waiting && route !== "/" && route !== "/privacy")
     page = <main className="section py-16 text-center text-slate-500" role="status">Loading…</main>;
   else if (route === "/quote") page = <Quote user={user} />;

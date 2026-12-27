@@ -44,12 +44,10 @@ function fromSample(sample) {
 // Expected server contract: POST {prompt, format: "text"|"json"} -> {text}.
 function fromEndpoint(url) {
   const call = async (prompt, format, signal) => {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, format }),
-      signal,
-    });
+    const headers = { "Content-Type": "application/json" };
+    const token = supabase ? (await supabase.auth.getSession()).data?.session?.access_token : null;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify({ prompt, format }), signal });
     if (!res.ok) throw { code: res.status === 429 ? "rate_limited" : "upstream_error" };
     const data = await res.json();
     if (data.refused) throw { code: "refused" };

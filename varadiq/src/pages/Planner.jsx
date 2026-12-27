@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { go } from "../lib/router.js";
 import { cloudEnabled } from "../lib/cloud.js";
-import { PHASES, STAGES, STATUS, STATUS_LABEL, blankJob, customerDraft, daysLeft, deleteJob, diffOf, isOverdue, jobFromEmail, loadAll, mailto, phaseOf, progressOf, quoteOf, saveJob, saveSuppliers, supplierDraft, uid, updateFromEmail } from "../lib/planner.js";
+import { PHASES, STAGES, STATUS, STATUS_LABEL, blankJob, customerDraft, daysLeft, deleteJob, diffOf, isOverdue, jobFromEmail, loadAll, mailto, phaseOf, progressOf, quoteOf, saveJob, saveSuppliers, supplierDraft, uid, updateFromEmail, clearBrowser } from "../lib/planner.js";
 import { fromText, isPdf, isStep, readEmailFile } from "../lib/emailFile.js";
 import { takeoffSummary } from "../lib/plannerTakeoff.js";
 import RollieBot from "../components/RollieBot.jsx";
+import { aiPost, AI_LIMIT_ERR } from "../lib/aiFetch.js";
 
 // Whole-job planner: every job from the first email to delivery. Drop an email
 // and Rollie (the AI) reads it, splits the job into the stages it needs and
@@ -22,6 +23,7 @@ const TONE = {
   done: "bg-emerald-100 text-emerald-800",
 };
 const ERR = {
+  ...AI_LIMIT_ERR,
   timeout: "That took too long. Try again.",
   busy: "Rollie is busy. Try again in a minute.",
   refused: "Rollie couldn't read this email.",
@@ -51,8 +53,7 @@ async function readDrawings(files, onNote) {
           onNote(`${f.name} is over 3 MB, so it wasn't read. Open it in Develop instead.`);
           continue;
         }
-        const res = await fetch("/api/read-drawing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pdf: await toB64(f.bytes) }) });
-        const data = await res.json().catch(() => ({}));
+        const { res, data } = await aiPost("/api/read-drawing", { pdf: await toB64(f.bytes) });
         if (!res.ok || data.error) {
           onNote(`${f.name} couldn't be read${ERR[data.error] ? `: ${ERR[data.error]}` : ""}.`);
           continue;
@@ -156,15 +157,31 @@ export default function Planner({ user }) {
 
       <div className="section">
         {where === "browser" && jobs && (
-          <p className="mt-4 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <p>
             {cloudEnabled && !user ? (
               <>
                 Jobs are kept in this browser only. <button className="font-semibold underline" onClick={() => go("/account")}>Sign in</button> to keep them in your account.
               </>
             ) : (
               <>Jobs are kept in this browser only. To keep them in your account, run <b>supabase/planner.sql</b> in Supabase (SQL Editor).</>
-            )}
+            )}{" "}
+            Anyone using this computer can see them.
           </p>
+          {(jobs.length > 0 || suppliers.length > 0) && (
+            <button
+              className="shrink-0 font-semibold underline"
+              onClick={() => {
+                if (!window.confirm("Remove every planner job and supplier saved in this browser? This can't be undone.")) return;
+                clearBrowser();
+                setJobs([]);
+                setSuppliers([]);
+              }}
+            >
+              Clear this browser
+            </button>
+          )}
+          </div>
         )}
         {err && <p className="mt-4 text-sm text-red-700" role="alert">{err}</p>}
 
@@ -285,17 +302,12 @@ function Rollie({ jobs, suppliers, putJob, openJob }) {
     setOops(false);
     setProp(null);
     try {
-      const res = await fetch("/api/read-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { res, data: r } = await aiPost("/api/read-email", {
           today: new Date().toISOString().slice(0, 10),
           email: { subject: mail.subject, from: mail.from, to: mail.to, date: String(mail.date || ""), text: mail.text, attachments: mail.attachments.map((a) => a.name) },
           jobs: jobs.filter((j) => !["delivered", "lost"].includes(phaseOf(j))).map((j) => ({ ref: j.ref, title: j.title, customer: j.customer, po: j.po, quoteNo: j.quoteNo, stages: STAGES.filter((s) => j.stages?.[s.key]?.needed).map((s) => s.key), phase: phaseOf(j) })),
           suppliers: suppliers.map((s) => ({ name: s.name, email: s.email, trades: s.trades })),
-        }),
       });
-      const r = await res.json().catch(() => ({}));
       if (!res.ok || r.error) throw new Error(ERR[r.error] || "Rollie couldn't read that email. Try again, or paste the text.");
       const match = jobs.find((j) => j.ref === r.match_ref);
       const target = r.kind === "update" ? match?.id || "" : "new";

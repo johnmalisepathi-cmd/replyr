@@ -270,6 +270,12 @@ const lsGet = (k) => {
 };
 const lsSet = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
+/** Removes planner jobs and suppliers kept in this browser (for shared computers). */
+export function clearBrowser() {
+  localStorage.removeItem(LS_JOBS);
+  localStorage.removeItem(LS_SUP);
+}
+
 export async function loadAll(user) {
   if (supabase && user) {
     const [a, b] = await Promise.all([supabase.from("planner_jobs").select("id, data").order("updated_at", { ascending: false }), supabase.from("planner_suppliers").select("id, data")]);

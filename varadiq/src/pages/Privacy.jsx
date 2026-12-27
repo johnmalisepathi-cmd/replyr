@@ -20,6 +20,19 @@ export default function Privacy() {
             contact details, unless you agree otherwise.
           </p>
           <p className="mt-2">
+            <strong>AI reading.</strong> When you ask VaradIQ to read a drawing, sketch, description or email (Develop and the job
+            planner's Rollie), that file or text is sent to our AI provider (Anthropic) only to read it, and the result comes back to
+            you. It is not used to train AI models. Reading needs a free account, and each account has a daily limit.
+          </p>
+          <p className="mt-2">
+            <strong>Job planner.</strong> Signed in, your planner jobs and suppliers are saved privately in your account. Signed out,
+            they stay in this browser only; use <em>Clear this browser</em> on the planner on a shared computer.
+          </p>
+          <p className="mt-2">
+            <strong>Security.</strong> Each person can only see their own requests, quotes and jobs. You can turn on two-step sign-in
+            (a 6-digit code from Google Authenticator) on your Account page; VaradIQ admins must use it.
+          </p>
+          <p className="mt-2">
             <strong>Emails.</strong> We email you about your quotes or your workshop profile (sent through Resend). To have your
             requests, files or workshop details removed, email hello@varadiq.com.
           </p>

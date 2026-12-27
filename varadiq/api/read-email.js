@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { allowAi } from "./_lib/aiGate.js";
 
 // Rollie, the planner's AI: reads one dropped email (customer enquiry, PO,
 // supplier quote, material or delivery note…) and says what it means for the
@@ -112,6 +113,7 @@ export default async function handler(req, res) {
   const e = req.body?.email || {};
   const body = clip(e.text, 24000).trim();
   if (body.length < 5 && !e.subject) return res.status(400).json({ error: "nothing_to_read" });
+  if (!(await allowAi(req, res, "email"))) return;
   const today = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.today || "") ? req.body.today : new Date().toISOString().slice(0, 10);
   const jobs = (Array.isArray(req.body?.jobs) ? req.body.jobs : []).slice(0, 200).map((j) => ({
     ref: clip(j.ref, 20),

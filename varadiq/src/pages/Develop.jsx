@@ -12,6 +12,7 @@ import BomCheck, { BomSummary, useBomCheck } from "../components/BomCheck.jsx";
 import Outputs from "../components/Outputs.jsx";
 import { SHAPES, blankPart, fromDrawing } from "../lib/develop/fromDrawing.js";
 import SendForQuote from "../components/SendForQuote.jsx";
+import { aiPost, AI_LIMIT_ERR } from "../lib/aiFetch.js";
 
 const Viewer3D = lazy(() => import("../components/Viewer3D.jsx"));
 
@@ -138,10 +139,9 @@ export default function Develop({ user }) {
     setReading(true);
     setReadNote("");
     try {
-      const res = await fetch("/api/read-drawing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const data = await res.json().catch(() => ({}));
+      const { res, data } = await aiPost("/api/read-drawing", payload);
       if (!res.ok || data.error) {
-        const msg = { timeout: "That took too long to read. Try fewer parts at once.", too_large: "That file is too large to read.", busy: "The reader is busy. Try again in a minute.", refused: "The AI couldn't read this.", too_many_parts: "There are too many parts to read at once. Try fewer.", nothing_to_read: "Add a drawing, a photo or a description first." }[data.error];
+        const msg = { ...AI_LIMIT_ERR, timeout: "That took too long to read. Try fewer parts at once.", too_large: "That file is too large to read.", busy: "The reader is busy. Try again in a minute.", refused: "The AI couldn't read this.", too_many_parts: "There are too many parts to read at once. Try fewer.", nothing_to_read: "Add a drawing, a photo or a description first." }[data.error];
         throw new Error(msg || "That couldn't be read. You can still add parts by hand.");
       }
       applyRead(data);

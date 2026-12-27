@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { PROCESSES, REQUEST_STATUS, SUPPLIER_STATUS, allRequests, allSuppliers, fileLink, fmtDate, fmtSize, isAdmin, matchSuppliers, setRequestStatus, setSupplierStatus } from "../lib/market.js";
 import SignInBox from "../components/SignInBox.jsx";
 import AdminRfqs from "../components/AdminRfqs.jsx";
+import { TwoStepCard } from "../components/TwoStep.jsx";
+import { twoStepStatus } from "../lib/twoStep.js";
 
 // VaradIQ's own view: every quote request and every workshop.
 export default function Admin({ user }) {
@@ -22,15 +24,24 @@ export default function Admin({ user }) {
   };
   useEffect(() => {
     if (!user) return;
-    isAdmin().then((ok) => {
-      setAllowed(ok);
-      if (ok) load();
+    // Admins see every job and workshop, so the admin page needs two-step sign-in.
+    Promise.all([isAdmin(), twoStepStatus().catch(() => ({ on: false }))]).then(([ok, two]) => {
+      setAllowed(ok ? (two.on ? true : "needs-two-step") : false);
+      if (ok && two.on) load();
     });
   }, [user]);
 
   if (!user) return <main className="section py-12"><SignInBox title="Admin sign-in" text="Sign in with your VaradIQ admin email." next="/admin" /></main>;
   if (allowed === null) return <main className="section py-16 text-center text-slate-500" role="status">Checking access…</main>;
   if (!allowed) return <main className="section py-16 text-center text-slate-600">This page is for the VaradIQ team only.</main>;
+  if (allowed === "needs-two-step")
+    return (
+      <main className="section max-w-lg py-12">
+        <h1 className="text-2xl font-bold">Turn on two-step sign-in first</h1>
+        <p className="mt-2 text-slate-600">The admin page shows every customer, workshop and price, so it needs a 6-digit code from Google Authenticator as well as the sign-in email. Turn it on below, then reload this page.</p>
+        <TwoStepCard />
+      </main>
+    );
 
   const pending = suppliers.filter((s) => s.status === "pending").length;
   const open = requests.filter((r) => !["delivered", "cancelled"].includes(r.status)).length;

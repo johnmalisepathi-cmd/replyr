@@ -2,6 +2,7 @@ import { useState } from "react";
 import { go } from "../lib/router.js";
 import { cloudEnabled, deleteCloud, googleEnabled, sendMagicLink, signInWithGoogle } from "../lib/cloud.js";
 import Mandala from "../components/Mandala.jsx";
+import { TwoStepCard } from "../components/TwoStep.jsx";
 
 
 // Sign in (Google or an emailed link), see account status, sign out or delete data.
@@ -39,6 +40,7 @@ export default function Account({ user, signOut }) {
             <button onClick={async () => { await signOut(); go("/"); }} className="btn-ghost">Sign out</button>
           </div>
         </div>
+        <TwoStepCard />
         <div className="mt-6 rounded-2xl border border-red-200 p-5">
           <p className="font-semibold text-red-800">Delete my data</p>
           <p className="mt-1 text-sm text-slate-600">Removes your saved settings and signs you out. Quote requests and workshop details are kept so we can finish open jobs; email hello@varadiq.com to have those removed too.</p>

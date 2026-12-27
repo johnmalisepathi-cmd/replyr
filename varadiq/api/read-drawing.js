@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { allowAi } from "./_lib/aiGate.js";
 
 // Reads a fabrication drawing (PDF) and returns the parts it shows, each as
 // a shape the Develop tool can build: cone, cylinder/shell, flat plate or
@@ -175,6 +176,7 @@ export default async function handler(req, res) {
   if (!pdf && !image && description.length < 10) return res.status(400).json({ error: "nothing_to_read" });
   if ((pdf && !ok64(pdf)) || (image && !ok64(image))) return res.status(400).json({ error: "bad_file" });
   if (((pdf || image).length * 3) / 4 > MAX_PDF_BYTES) return res.status(413).json({ error: "too_large" });
+  if (!(await allowAi(req, res, "drawing"))) return;
   const content = [];
   if (pdf) content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } });
   if (image) content.push({ type: "image", source: { type: "base64", media_type: imageType, data: image } });

@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { allowAi } from "./_lib/aiGate.js";
 
 // VaradIQ's AI server (a Vercel serverless function at /api/ai).
 // The website sends { prompt, format: "text" | "json" } and gets back { text }.
@@ -24,6 +25,7 @@ export default async function handler(req, res) {
   const { prompt, format } = req.body || {};
   if (typeof prompt !== "string" || !prompt.trim()) return res.status(400).json({ error: "Missing prompt" });
   if (prompt.length > MAX_PROMPT) return res.status(413).json({ error: "Prompt too long" });
+  if (!(await allowAi(req, res, "chat"))) return;
 
   try {
     const response = await client.beta.messages.create({

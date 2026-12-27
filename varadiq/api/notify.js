@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { passedTwoStep } from "./_lib/twoStep.js";
 import { SITE } from "./_lib/watch.js";
 
 // Emails the VaradIQ team when someone joins as a workshop or sends a quote
@@ -21,6 +22,7 @@ export default async function handler(req, res) {
   const db = createClient(process.env.VITE_SUPABASE_URL, key, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: who, error: authError } = await db.auth.getUser(token);
   if (authError || !who?.user) return res.status(401).json({ error: "signin" });
+  if (!passedTwoStep(who.user, token)) return res.status(401).json({ error: "mfa_required" });
 
   const table = kind === "supplier" ? "suppliers" : "quote_requests";
   const { data: row, error } = await db.from(table).select("*").eq("id", id).maybeSingle();

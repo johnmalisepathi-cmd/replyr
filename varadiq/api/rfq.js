@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { passedTwoStep, twoStepOn } from "./_lib/twoStep.js";
 import { SITE } from "./_lib/watch.js";
 import { mail } from "./_lib/mail.js";
 
@@ -34,9 +35,13 @@ export default async function handler(req, res) {
   const db = createClient(process.env.VITE_SUPABASE_URL, key, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: who, error: authError } = await db.auth.getUser(token);
   if (authError || !who?.user) return res.status(401).json({ error: "signin" });
+  // Two-step sign-in: if this person turned it on, this sign-in must have passed the code.
+  if (!passedTwoStep(who.user, token)) return res.status(401).json({ error: "mfa_required" });
   const uid = who.user.id;
   const { data: adminRow } = await db.from("admins").select("user_id").eq("user_id", uid).maybeSingle();
-  const admin = !!adminRow;
+  // Admins can see every job and workshop, so admin powers need two-step sign-in turned on.
+  if (adminRow && !twoStepOn(who.user) && ["quotefile", "invite", "release"].includes(body.action)) return res.status(403).json({ error: "admin_needs_two_step" });
+  const admin = !!adminRow && twoStepOn(who.user);
   const adminEmail = [process.env.ADMIN_EMAIL || "hello@varadiq.com"];
 
   const getRfq = async (id) => {
