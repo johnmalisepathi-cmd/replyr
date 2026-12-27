@@ -108,9 +108,9 @@ function MarketNav({ route, user, admin }) {
   return (
     <header className="sticky top-0 z-30 border-b border-white/10 bg-navy-950/90 backdrop-blur">
       <div className="section flex h-16 items-center justify-between gap-2">
-        <Logo compact={route !== "/"} />
-        <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
-          {link("/suppliers", "For workshops")}
+        <Logo compact />
+        <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+          {link("/suppliers", <><span className="sm:hidden">Workshops</span><span className="hidden sm:inline">For workshops</span></>)}
           {admin && link("/admin", "Admin")}
           {cloudEnabled && (
             <button
@@ -121,7 +121,7 @@ function MarketNav({ route, user, admin }) {
               {user ? (user.email || "?")[0].toUpperCase() : "Sign in"}
             </button>
           )}
-          <button onClick={() => go("/quote")} className="btn-primary ml-1 shrink-0 px-4 py-2 text-sm">Get a quote</button>
+          <button onClick={() => go("/quote")} className="btn-primary ml-1 shrink-0 whitespace-nowrap px-3 py-2 text-sm sm:px-4">Get a quote</button>
         </nav>
       </div>
     </header>
