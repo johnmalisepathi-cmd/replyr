@@ -111,6 +111,7 @@ function MarketNav({ route, user, admin }) {
         <Logo compact />
         <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto sm:gap-1">
           {link("/develop", "Develop")}
+          {link("/planner", "Planner")}
           {user && link("/my-quotes", <><span className="sm:hidden">Quotes</span><span className="hidden sm:inline">My quotes</span></>)}
           {link("/suppliers", <><span className="sm:hidden">Workshops</span><span className="hidden sm:inline">For workshops</span></>)}
           {admin && link("/admin", "Admin")}

@@ -17,13 +17,14 @@ import Admin from "./pages/Admin.jsx";
 import { isAdmin } from "./lib/market.js";
 // The engineering tools load only when opened (3D and PDF libraries are large).
 const Develop = lazy(() => import("./pages/Develop.jsx"));
+const Planner = lazy(() => import("./pages/Planner.jsx"));
 const MyQuotes = lazy(() => import("./pages/MyQuotes.jsx"));
 const Jobs = lazy(() => import("./pages/Jobs.jsx"));
 
 const NEEDS_PROFILE = ["/dashboard", "/pipeline", "/goal"];
 // The manufacturing marketplace. The older goal-agent pages still open by
 // their address but are no longer linked.
-const MARKET = ["/", "/quote", "/suppliers", "/admin", "/account", "/privacy", "/develop", "/my-quotes", "/jobs"];
+const MARKET = ["/", "/quote", "/suppliers", "/admin", "/account", "/privacy", "/develop", "/planner", "/my-quotes", "/jobs"];
 
 export default function App() {
   const route = useRoute();
@@ -53,6 +54,7 @@ export default function App() {
   else if (route === "/admin") page = <Admin user={user} />;
   else if (route === "/my-quotes") page = <Suspense fallback={<main className="section py-16 text-center text-slate-500" role="status">Loading…</main>}><MyQuotes user={user} /></Suspense>;
   else if (route === "/jobs") page = <Suspense fallback={<main className="section py-16 text-center text-slate-500" role="status">Loading…</main>}><Jobs user={user} /></Suspense>;
+  else if (route === "/planner") page = <Suspense fallback={<main className="section py-16 text-center text-slate-500" role="status">Loading…</main>}><Planner user={user} /></Suspense>;
   else if (route === "/develop") page = <Suspense fallback={<main className="section py-16 text-center text-slate-500" role="status">Loading…</main>}><Develop user={user} /></Suspense>;
   else if (route === "/onboarding") page = <Onboarding profile={profile} setProfile={setProfile} />;
   else if (route === "/dashboard") page = <Dashboard user={user} profile={profile} setProfile={setProfile} pipeline={pipeline} progress={progress} goalActions={goalActions} />;
