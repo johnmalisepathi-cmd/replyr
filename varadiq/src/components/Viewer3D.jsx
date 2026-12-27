@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { edgePoints, holeEdges } from "../lib/develop/geometry.js";
 
 // 3D view of the part being developed: drag to rotate, scroll or pinch to zoom.
 
@@ -82,7 +83,18 @@ export function geometryFor(part, dev) {
   if (dev.kind === "cone") return shellGeometry(dev.dims.r1, dev.dims.r2, dev.dims.H, t);
   if (dev.kind === "cylinder") return shellGeometry(dev.dims.D / 2, dev.dims.D / 2, dev.dims.H, t);
   if (dev.kind === "bent") return bentGeometry(dev.dims, dev.dims.width);
-  const g = new THREE.BoxGeometry(dev.dims.L, t, dev.dims.W);
+  // flat plate: its outline (rectangle, trapezoid or any polygon) with holes and openings, extruded by the thickness
+  const ol = dev.dims.outline || [[0, 0], [dev.dims.L, 0], [dev.dims.L, dev.dims.W], [0, dev.dims.W]];
+  const shape = new THREE.Shape(ol.map(([x, y]) => new THREE.Vector2(x, y)));
+  (part.holes || [])
+    .filter((h) => Number(h.d) > 0)
+    .forEach((h) => {
+      const pts = holeEdges(h, Number(h.x), Number(h.y)).flatMap((e) => edgePoints(e, 4));
+      if (pts.length > 2) shape.holes.push(new THREE.Path(pts.map(([x, y]) => new THREE.Vector2(x, y))));
+    });
+  const g = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
+  g.rotateX(-Math.PI / 2);
+  g.center();
   return g;
 }
 

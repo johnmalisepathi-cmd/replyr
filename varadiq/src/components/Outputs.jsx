@@ -20,8 +20,8 @@ export default function Outputs({ parts, sections, assemblies, setAssemblies, jo
   const set = (a, k) => (e) => setAssemblies({ ...assemblies, [a]: { ...(assemblies[a] || { qty: 1 }), [k]: e.target.value } });
   const count = (fn) => parts.filter(fn).length;
   const cats = [
-    ["Flat cutting", count((p) => p.shape === "flat_plate"), "laser / plasma, no bending"],
-    ["Forming", count((p) => ["bent_plate", "cone", "cylinder", "transition"].includes(p.shape)), "press brake and plate rolling"],
+    ["Flat cutting", count((p) => p.shape === "flat_plate" || (p.shape === "transition" && p.top === "rect" && p.bottom !== "round" && (p.build || "plates") === "plates")), "laser / plasma, no bending"],
+    ["Forming", count((p) => ["bent_plate", "cone", "cylinder", "transition"].includes(p.shape) && !(p.shape === "transition" && p.top === "rect" && p.bottom !== "round" && (p.build || "plates") === "plates")), "press brake and plate rolling"],
     ["Section rolling", sections.length, "SHS, RHS, CHS, PFC, angles, flat bar"],
   ];
   const fileName = (ext) => `${(job.title || "VaradIQ job").replace(/[^\w.-]+/g, "_")}${job.rev ? `-Rev${job.rev}` : ""}.${ext}`;

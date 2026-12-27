@@ -1,6 +1,7 @@
 import { useState } from "react";
 import SignInBox from "./SignInBox.jsx";
 import { go } from "../lib/router.js";
+import { mark } from "../lib/develop/exports.js";
 
 // Sends the parts on the Develop page to VaradIQ for quoting. VaradIQ checks
 // the request, sends it to matching workshops without the customer's name,
@@ -9,7 +10,7 @@ import { go } from "../lib/router.js";
 const STATES = ["WA", "NSW", "VIC", "QLD", "SA", "TAS", "ACT", "NT"];
 
 export default function SendForQuote({ user, parts, sections, title, onClose }) {
-  const all = [...parts.map((p) => ({ key: `p${p.id}`, label: [p.assy, p.name].filter(Boolean).join("-") || p.name, sub: p.desc || p.shape.replace("_", " "), qty: p.qty, part: p })), ...sections.map((x) => ({ key: `s${x.id}`, label: [x.assy, x.name].filter(Boolean).join("-") || x.name, sub: `${x.type} rolled`, qty: x.qty, section: x }))];
+  const all = [...parts.map((p) => ({ key: `p${p.id}`, label: mark({ assy: p.assy, part: p.name }), sub: p.desc || p.shape.replace("_", " "), qty: p.qty, part: p })), ...sections.map((x) => ({ key: `s${x.id}`, label: [x.assy, x.name].filter(Boolean).join("-") || x.name, sub: `${x.type} rolled`, qty: x.qty, section: x }))];
   const [picked, setPicked] = useState(() => Object.fromEntries(all.map((a) => [a.key, true])));
   const assy = [...new Set([...parts, ...sections].map((x) => x.assy).filter(Boolean))].join(", ");
   const [form, setForm] = useState({ title: title || (assy ? `Assembly ${assy}` : ""), needed_by: "", delivery_suburb: "", delivery_state: "WA", notes: "", contact_name: "", contact_phone: "" });

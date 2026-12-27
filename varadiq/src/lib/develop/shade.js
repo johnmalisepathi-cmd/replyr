@@ -72,13 +72,13 @@ export function partPolys(kind, dims, t, holes = []) {
     return out;
   }
   const { L, W } = dims;
-  const P = (x, y, z) => [x, y, z];
-  out.push(quad(P(0, 0, 0), P(L, 0, 0), P(L, t, 0), P(0, t, 0)));
-  out.push(quad(P(0, 0, W), P(L, 0, W), P(L, t, W), P(0, t, W)));
-  out.push(quad(P(0, 0, 0), P(0, 0, W), P(0, t, W), P(0, t, 0)));
-  out.push(quad(P(L, 0, 0), P(L, 0, W), P(L, t, W), P(L, t, 0)));
-  out.push(quad(P(0, 0, 0), P(L, 0, 0), P(L, 0, W), P(0, 0, W)));
-  out.push(quad(P(0, t, 0), P(L, t, 0), P(L, t, W), P(0, t, W)));
+  const ol = dims.outline || [[0, 0], [L, 0], [L, W], [0, W]];
+  ol.forEach((a, i) => {
+    const b = ol[(i + 1) % ol.length];
+    out.push(quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], t, b[1]], [a[0], t, a[1]]));
+  });
+  out.push({ pts: ol.map(([x, y]) => [x, 0, y]) });
+  out.push({ pts: ol.map(([x, y]) => [x, t, y]) });
   // holes: dark discs on the top face
   (holes || []).filter((h) => Number(h.d) > 0).forEach((h) => {
     const pts = holeEdges(h, Number(h.x), Number(h.y)).flatMap((e) => edgePoints(e, 3)).map(([x, z]) => [x, t + 0.01, z]);

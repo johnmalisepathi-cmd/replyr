@@ -247,12 +247,62 @@ function rect(w, h, ids, labels = ["Bottom", "Seam", "Top", "Seam"]) {
   return [line(ids[0], A, B, labels[0]), line(ids[1], B, C, labels[1]), line(ids[2], C, D, labels[2]), line(ids[3], D, A, labels[3])];
 }
 
-/** Flat plate. p: { length, width }. */
-export function developPlate(p) {
+/** "x,y; x,y; …" → [[x, y], …] (semicolons or new lines between points). */
+export function parsePoints(text) {
+  return String(text || "")
+    .split(/[;\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => s.split(/[,\s]+/).map(Number))
+    .filter((q) => q.length >= 2 && q.every((v) => Number.isFinite(v)))
+    .map((q) => [q[0], q[1]]);
+}
+
+/** Outline of a flat plate: rectangle, trapezoid or any polygon, counter-clockwise, touching x = 0 and y = 0. */
+export function plateOutline(p) {
+  const kind = p.outline || "rect";
+  if (kind === "trapezoid") {
+    const B = Number(p.length);
+    const T = Number(p.topLength);
+    const H = Number(p.width);
+    const off = Number(p.topOffset) || 0;
+    if (!(B > 0 && T > 0 && H > 0)) throw new Error("Enter the bottom width, top width and height.");
+    const x0 = (B - T) / 2 + off;
+    const pts = [[0, 0], [B, 0], [x0 + T, H], [x0, H]];
+    const minX = Math.min(...pts.map((q) => q[0]));
+    return pts.map(([x, y]) => [x - minX, y]);
+  }
+  if (kind === "polygon") {
+    let pts = parsePoints(p.points);
+    pts = pts.filter((q, i) => i === 0 || dist(q, pts[i - 1]) > 1e-6);
+    if (pts.length > 1 && dist(pts[0], pts[pts.length - 1]) < 1e-6) pts.pop();
+    if (pts.length < 3) throw new Error("Enter at least 3 corner points, e.g. 0,0; 800,0; 600,900; 200,900");
+    const a = pts.reduce((s, q, i) => s + q[0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * q[1], 0);
+    if (a < 0) pts.reverse();
+    const minX = Math.min(...pts.map((q) => q[0]));
+    const minY = Math.min(...pts.map((q) => q[1]));
+    return pts.map(([x, y]) => [x - minX, y - minY]);
+  }
   const L = Number(p.length);
   const W = Number(p.width);
   if (!(L > 0 && W > 0)) throw new Error("Enter the length and width.");
-  return { kind: "plate", pieces: [{ name: "Plate", edges: rect(L, W, ["e1", "e2", "e3", "e4"], ["Edge 1", "Edge 2", "Edge 3", "Edge 4"]), bendLines: [] }], facts: [["Size", `${L} × ${W} mm`]], dims: { L, W } };
+  return [[0, 0], [L, 0], [L, W], [0, W]];
+}
+
+const RECT_EDGE_NAMES = ["Bottom edge", "Right edge", "Top edge", "Left edge"];
+
+/** Flat plate. p: { outline: rect | trapezoid | polygon, length, width, topLength, topOffset, points }. */
+export function developPlate(p) {
+  const pts = plateOutline(p);
+  const n = pts.length;
+  const names = n === 4 ? RECT_EDGE_NAMES : null;
+  const edges = pts.map((a, i) => line(`e${i + 1}`, a, pts[(i + 1) % n], names ? names[i] : `Edge ${i + 1}`));
+  const L = Math.max(...pts.map((q) => q[0]));
+  const W = Math.max(...pts.map((q) => q[1]));
+  const kind = p.outline || "rect";
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const size = kind === "trapezoid" ? `${p.length} / ${p.topLength} × ${p.width} mm (trapezoid)` : kind === "polygon" ? `${n} sides, ${r1(L)} × ${r1(W)} mm overall` : `${L} × ${W} mm`;
+  return { kind: "plate", pieces: [{ name: "Plate", edges, bendLines: [] }], facts: [["Size", size]], dims: { L, W, outline: pts } };
 }
 
 /** K-factor rule of thumb from the inside radius to thickness ratio (editable by the user). */
@@ -323,6 +373,28 @@ export function develop(part) {
 export function holeEdges(h, cx, cy) {
   const r = Number(h.d) / 2;
   if (!(r > 0)) return [];
+  if (h.kind === "rect") {
+    // rectangular opening: length across (X), d up (Y), optional corner radius r
+    const hw = (Number(h.length) || 0) / 2;
+    const hh = r;
+    if (!(hw > 0)) return [];
+    const cr = Math.max(0, Math.min(Number(h.r) || 0, hw, hh));
+    const A = [cx - hw, cy - hh];
+    const B = [cx + hw, cy - hh];
+    const C = [cx + hw, cy + hh];
+    const D = [cx - hw, cy + hh];
+    if (!cr) return [line(h.id, A, B, h.id), line(h.id, B, C, h.id), line(h.id, C, D, h.id), line(h.id, D, A, h.id)];
+    return [
+      line(h.id, [A[0] + cr, A[1]], [B[0] - cr, B[1]], h.id),
+      arc(h.id, [B[0] - cr, B[1] + cr], cr, -Math.PI / 2, 0, true, h.id),
+      line(h.id, [B[0], B[1] + cr], [C[0], C[1] - cr], h.id),
+      arc(h.id, [C[0] - cr, C[1] - cr], cr, 0, Math.PI / 2, true, h.id),
+      line(h.id, [C[0] - cr, C[1]], [D[0] + cr, D[1]], h.id),
+      arc(h.id, [D[0] + cr, D[1] - cr], cr, Math.PI / 2, Math.PI, true, h.id),
+      line(h.id, [D[0], D[1] - cr], [A[0], A[1] + cr], h.id),
+      arc(h.id, [A[0] + cr, A[1] + cr], cr, Math.PI, (3 * Math.PI) / 2, true, h.id),
+    ];
+  }
   const L = Number(h.length) || 0;
   if (h.kind !== "slot" || L <= 2 * r) return [arc(h.id, [cx, cy], r, 0, TAU, true, h.id)];
   const half = (L - 2 * r) / 2;
@@ -341,9 +413,13 @@ export function holeEdges(h, cx, cy) {
 export function holeArea(h) {
   const r = Number(h.d) / 2;
   const L = Number(h.length) || 0;
+  if (h.kind === "rect") {
+    const cr = Math.max(0, Math.min(Number(h.r) || 0, L / 2, r));
+    return L * 2 * r - (4 - Math.PI) * cr * cr;
+  }
   return h.kind === "slot" && L > 2 * r ? Math.PI * r * r + 2 * r * (L - 2 * r) : Math.PI * r * r;
 }
-export const holeLabel = (h) => (h.kind === "slot" && Number(h.length) > Number(h.d) ? `${h.d} x ${h.length} slot${h.vertical ? " (vert.)" : ""}` : `Ø${h.d}`);
+export const holeLabel = (h) => h.kind === "rect" ? `${h.length} x ${h.d} opening${Number(h.r) ? ` R${h.r}` : ""}` : (h.kind === "slot" && Number(h.length) > Number(h.d) ? `${h.d} x ${h.length} slot${h.vertical ? " (vert.)" : ""}` : `Ø${h.d}`);
 
 // ---------- symmetry ----------
 const near = (a, b, tol = 0.5) => Math.abs(Number(a) - Number(b)) <= tol;
@@ -382,6 +458,29 @@ export function symmetry(piece, kind) {
     // A cone segment can only be turned over about its centre radial line.
     vertical = near(g("seamA"), g("seamB")) && holes.length === 0;
     horizontal = false;
+  } else if (kind === "plate") {
+    // Any outline: turned over about a centre line, the outline, the green and the holes must land on themselves.
+    const b = piece.nominal;
+    const mids = piece.edges.map((e) => {
+      const q = edgePoints(e, 4);
+      return [(q[0][0] + q[q.length - 1][0]) / 2, (q[0][1] + q[q.length - 1][1]) / 2];
+    });
+    const pts = loopPoints(piece.edges, 8);
+    const segDist = (q, a, c) => {
+      const d = sub(c, a);
+      const l2 = d[0] ** 2 + d[1] ** 2 || 1;
+      const k = Math.max(0, Math.min(1, ((q[0] - a[0]) * d[0] + (q[1] - a[1]) * d[1]) / l2));
+      return dist(q, add(a, mul(d, k)));
+    };
+    const onLoop = (q) => pts.some((a, i) => segDist(q, a, pts[(i + 1) % pts.length]) < 1);
+    const mirrorOk = (m) =>
+      pts.every((q) => onLoop(m(q))) &&
+      piece.edges.every((e, i) => {
+        const j = mids.findIndex((q) => dist(q, m(mids[i])) < 1);
+        return j >= 0 && near(g(e.id), g(piece.edges[j].id));
+      });
+    vertical = mirrorOk((q) => [b.minX + b.maxX - q[0], q[1]]) && sameHoles((h, o) => near(o.x, W - h.x) && near(o.y, h.y));
+    horizontal = mirrorOk((q) => [q[0], b.minY + b.maxY - q[1]]) && sameHoles((h, o) => near(o.y, H - h.y) && near(o.x, h.x));
   } else {
     const [bottom, right, top, left] = ids;
     vertical = near(g(left), g(right)) && bendsMirror && sameHoles((h, o) => near(o.x, W - h.x) && near(o.y, h.y));

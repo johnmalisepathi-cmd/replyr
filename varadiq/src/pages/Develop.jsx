@@ -2,9 +2,9 @@ import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import FlatPattern from "../components/FlatPattern.jsx";
 import SignInBox from "../components/SignInBox.jsx";
 import { defaultK, develop, finish } from "../lib/develop/geometry.js";
-import { RECT_SEAMS } from "../lib/develop/transition.js";
+import { FITUPS, RECT_SEAMS } from "../lib/develop/transition.js";
 import { BASIS_LABEL, MATERIALS, findGrade, matchMaterial, minRadius } from "../lib/develop/materials.js";
-import { toDXF, toPDF } from "../lib/develop/exports.js";
+import { mark, toDXF, toPDF } from "../lib/develop/exports.js";
 import HolesEditor from "../components/HolesEditor.jsx";
 import SectionRolling, { sectionFromDrawing } from "../components/SectionRolling.jsx";
 import Dispatch from "../components/Dispatch.jsx";
@@ -92,13 +92,20 @@ function fromDrawing(p, assy) {
     insideRadius: v(p.inside_radius_mm, ""),
     legs: legs.length >= 2 ? legs : base.legs,
     assy: assy || "",
-    holes: (p.holes || []).map((h, i) => ({ id: `H${i + 1}`, kind: h.slot_length_mm ? "slot" : "round", d: h.diameter_mm, length: h.slot_length_mm || "", vertical: false, x: h.x_mm, y: h.y_mm })),
+    holes: (p.holes || []).map((h, i) => ({ id: `H${i + 1}`, kind: h.opening_width_mm ? "rect" : h.slot_length_mm ? "slot" : "round", d: h.diameter_mm, length: h.opening_width_mm || h.slot_length_mm || "", r: 0, vertical: false, x: h.x_mm, y: h.y_mm })),
+    outline: p.plate_outline || "rect",
+    topLength: v(p.top_length_mm, ""),
+    points: p.corner_points || "",
     notes: p.notes || "",
     confidence: p.confidence,
     otherShape: p.shape === "other",
     ...(shape === "transition"
       ? {
           bottom: p.transition_type === "eccentric_cone" ? "round" : "rect",
+          top: p.transition_type === "rect_to_rect" ? "rect" : "round",
+          topL: v(p.top_rect_length_mm, ""),
+          topW: v(p.top_rect_width_mm, ""),
+          build: "plates",
           rectL: v(p.rect_length_mm, ""),
           rectW: v(p.rect_width_mm, v(p.rect_length_mm, "")),
           offsetX: v(p.offset_x_mm, 0),
@@ -314,7 +321,7 @@ export default function Develop({ user }) {
                     {inGroup.map(([p, i]) => (
                       <li key={p.id}>
                         <button onClick={() => setSel(i)} className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm ${i === sel ? "bg-navy-950 text-white" : "hover:bg-slate-100"}`}>
-                          <span className="truncate">{p.checked ? "✓ " : ""}{[p.assy, p.name].filter(Boolean).join("-")}</span>
+                          <span className="truncate">{p.checked ? "✓ " : ""}{mark({ assy: p.assy, part: p.name })}</span>
                           {p.confidence && p.confidence !== "high" && !p.checked && <span className="ml-2 shrink-0 rounded bg-amber-100 px-1.5 text-xs text-amber-800">check</span>}
                         </button>
                       </li>
@@ -339,7 +346,7 @@ export default function Develop({ user }) {
         </aside>
 
         {/* RIGHT: editor */}
-        {part ? <PartEditor key={part.id} part={part} update={update} remove={() => { setParts(parts.filter((_, i) => i !== sel)); setSel(Math.max(0, sel - 1)); }} /> : (
+        {part ? <PartEditor key={part.id} part={part} update={update} addParts={(ps) => setParts([...parts, ...ps])} remove={() => { setParts(parts.filter((_, i) => i !== sel)); setSel(Math.max(0, sel - 1)); }} /> : (
           <div className="card flex min-h-[300px] items-center justify-center p-8 text-center text-slate-500">Upload a drawing or add a part to start.</div>
         )}
       </div>
@@ -348,7 +355,118 @@ export default function Develop({ user }) {
   );
 }
 
-function PartEditor({ part, update, remove }) {
+const tType = (p) => (p.bottom === "round" ? "round" : p.top === "rect" ? "rect2rect" : "rect");
+
+function TransitionType({ part, update, setPiece }) {
+  const cur = tType(part);
+  const pick = (k) => {
+    update(k === "round" ? { bottom: "round", top: "round" } : k === "rect2rect" ? { bottom: "rect", top: "rect", basis: "outside", build: part.build || "plates", rectL: part.topL ? part.rectL : 400, rectW: part.topW ? part.rectW : 300, topL: part.topL || 800, topW: part.topW || 600, height: part.height || 900 } : { bottom: "rect", top: "round" });
+    setPiece(0);
+  };
+  return (
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Transition type">
+      {[["rect", "Square / rectangle to round"], ["rect2rect", "Rectangle to rectangle (chute / hopper)"], ["round", "Eccentric (offset) cone"]].map(([k, v]) => (
+        <button key={k} role="radio" aria-checked={cur === k} onClick={() => pick(k)} className={`rounded-lg border px-3 py-1.5 text-sm ${cur === k ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{v}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Flanges for each end of a rectangular chute: opening = inside of the shell, bolt holes round the edge. */
+function chuteFlanges(part, f) {
+  const t = Number(part.thickness) || 0;
+  const toInside = part.basis === "inside" ? 0 : part.basis === "mean" ? t : 2 * t;
+  const w = Number(f.width) || 60;
+  const e = Number(f.edge) || 25;
+  const d = Number(f.bolt) || 18;
+  const ends = [["bottom", Number(part.rectL), Number(part.rectW)], ["top", Number(part.topL), Number(part.topW)]];
+  return ends.map(([end, L0, W0], i) => {
+    const oL = Math.round(L0 - toInside);
+    const oW = Math.round(W0 - toInside);
+    const L = oL + 2 * w;
+    const W = oW + 2 * w;
+    const pts = [[e, e], [L / 2, e], [L - e, e], [L - e, W / 2], [L - e, W - e], [L / 2, W - e], [e, W - e], [e, W / 2]];
+    const fl = blankPart("flat_plate");
+    return {
+      ...fl,
+      name: `${part.name}-F${i + 1}`,
+      qty: part.qty,
+      assy: part.assy,
+      family: part.family,
+      grade: part.grade,
+      thickness: Number(f.thk) || 12,
+      outline: "rect",
+      length: L,
+      width: W,
+      desc: `${end === "bottom" ? "Bottom" : "Top"} flange for ${part.name}`,
+      holes: [{ id: "H1", kind: "rect", length: oL, d: oW, r: 0, x: L / 2, y: W / 2 }, ...pts.map(([x, y], j) => ({ id: `H${j + 2}`, kind: "round", d, length: "", vertical: false, x, y }))],
+    };
+  });
+}
+
+function RectChuteEditor({ part, update, set, setPiece, addParts }) {
+  const build = part.build || "plates";
+  const [f, setF] = useState({ width: 60, thk: 12, bolt: 18, edge: 25 });
+  const [added, setAdded] = useState(false);
+  return (
+    <div className="mt-3 space-y-3">
+      <TransitionType part={part} update={update} setPiece={setPiece} />
+      <div className="grid gap-3 sm:grid-cols-4">
+        <L label="Bottom length (X)"><input type="number" className="input" value={part.rectL} onChange={set("rectL")} /></L>
+        <L label="Bottom width (Y)"><input type="number" className="input" value={part.rectW} onChange={set("rectW")} /></L>
+        <L label="Top length (X)"><input type="number" className="input" value={part.topL} onChange={set("topL")} /></L>
+        <L label="Top width (Y)"><input type="number" className="input" value={part.topW} onChange={set("topW")} /></L>
+        <L label="Height"><input type="number" className="input" value={part.height} onChange={set("height")} /></L>
+        <L label="Top centre offset X (→ right)"><input type="number" className="input" value={part.offsetX} onChange={set("offsetX")} /></L>
+        <L label="Top centre offset Y (→ back)"><input type="number" className="input" value={part.offsetY} onChange={set("offsetY")} /></L>
+        <L label="Sizes are">
+          <select className="input" value={part.basis} onChange={(e) => update({ basis: e.target.value, basisUnknown: false })}>
+            <option value="outside">Outside</option>
+            <option value="mean">Mean (centre of plate)</option>
+            <option value="inside">Inside</option>
+          </select>
+        </L>
+      </div>
+      <div>
+        <p className="label">Made as</p>
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Made as">
+          {[["plates", "4 separate plates (welded corners)"], ["halves", "2 halves (bent)"], ["one", "1 piece (bent, one seam)"]].map(([k, v]) => (
+            <button key={k} role="radio" aria-checked={build === k} onClick={() => { update({ build: k, segments: k === "halves" ? 2 : 1 }); setPiece(0); }} className={`rounded-lg border px-3 py-1.5 text-sm ${build === k ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{v}</button>
+          ))}
+        </div>
+      </div>
+      {build === "plates" ? (
+        <L label="Corner fit-up (which plates sit between)">
+          <select className="input max-w-md" value={part.fitup || "fb_between"} onChange={set("fitup")} aria-label="Corner fit-up">
+            {FITUPS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </L>
+      ) : (
+        <L label="Seam position (you choose)">
+          <select className="input max-w-sm" value={part.seam} onChange={set("seam")} aria-label="Seam position">
+            {RECT_SEAMS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </L>
+      )}
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <p className="text-sm font-semibold">Flanges at both ends</p>
+        <p className="text-xs text-slate-500">Makes 2 flat plates: opening = inside of the chute, bolt holes at the corners and mid-sides. You can edit them after.</p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-5">
+          <L label="Flange width"><input type="number" className="input" value={f.width} onChange={(e) => setF({ ...f, width: e.target.value })} aria-label="Flange width" /></L>
+          <L label="Thickness"><input type="number" className="input" value={f.thk} onChange={(e) => setF({ ...f, thk: e.target.value })} aria-label="Flange thickness" /></L>
+          <L label="Bolt hole Ø"><input type="number" className="input" value={f.bolt} onChange={(e) => setF({ ...f, bolt: e.target.value })} aria-label="Bolt hole diameter" /></L>
+          <L label="Hole from edge"><input type="number" className="input" value={f.edge} onChange={(e) => setF({ ...f, edge: e.target.value })} aria-label="Hole from edge" /></L>
+          <div className="flex items-end">
+            <button onClick={() => { addParts(chuteFlanges(part, f)); setAdded(true); }} className="w-full rounded-lg bg-navy-950 px-3 py-2 text-sm font-semibold text-white">+ Add flanges</button>
+          </div>
+        </div>
+        {added && <p className="mt-2 text-xs text-brand-700">Added {part.name}-F1 and {part.name}-F2 to the parts list.</p>}
+      </div>
+    </div>
+  );
+}
+
+function PartEditor({ part, update, remove, addParts }) {
   const [piece, setPiece] = useState(0);
   const [edge, setEdge] = useState(null);
   const [busy, setBusy] = useState("");
@@ -444,13 +562,11 @@ function PartEditor({ part, update, remove }) {
           </div>
         )}
 
-        {part.shape === "transition" && (
+        {part.shape === "transition" && part.bottom !== "round" && part.top === "rect" && <RectChuteEditor part={part} update={update} set={set} setPiece={setPiece} addParts={addParts} />}
+
+        {part.shape === "transition" && !(part.bottom !== "round" && part.top === "rect") && (
           <div className="mt-3 space-y-3">
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Transition type">
-              {[["rect", "Square / rectangle to round"], ["round", "Eccentric (offset) cone"]].map(([k, v]) => (
-                <button key={k} role="radio" aria-checked={(part.bottom || "rect") === k} onClick={() => { update({ bottom: k }); setPiece(0); }} className={`rounded-lg border px-3 py-1.5 text-sm ${(part.bottom || "rect") === k ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{v}</button>
-              ))}
-            </div>
+            <TransitionType part={part} update={update} setPiece={setPiece} />
             <div className="grid gap-3 sm:grid-cols-4">
               {part.bottom === "round" ? (
                 <L label="Bottom diameter"><input type="number" className="input" value={part.dLarge} onChange={set("dLarge")} /></L>
@@ -510,9 +626,24 @@ function PartEditor({ part, update, remove }) {
         )}
 
         {part.shape === "flat_plate" && (
-          <div className="mt-3 grid gap-3 sm:grid-cols-4">
-            <L label="Length"><input type="number" className="input" value={part.length} onChange={set("length")} /></L>
-            <L label="Width"><input type="number" className="input" value={part.width} onChange={set("width")} /></L>
+          <div className="mt-3 space-y-3">
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Plate outline">
+              {[["rect", "Rectangle"], ["trapezoid", "Trapezoid"], ["polygon", "Any shape (corner points)"]].map(([k, v]) => (
+                <button key={k} role="radio" aria-checked={(part.outline || "rect") === k} onClick={() => update({ outline: k })} className={`rounded-lg border px-3 py-1.5 text-sm ${(part.outline || "rect") === k ? "border-brand-500 bg-brand-500 text-white" : "border-slate-300"}`}>{v}</button>
+              ))}
+            </div>
+            {part.outline === "polygon" ? (
+              <L label="Corner points x,y in mm, in order around the plate (separate with ; or new lines)">
+                <textarea className="input h-24 font-mono text-sm" value={part.points || ""} onChange={set("points")} placeholder="0,0; 800,0; 600,900; 200,900" />
+              </L>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-4">
+                <L label={part.outline === "trapezoid" ? "Bottom width" : "Length"}><input type="number" className="input" value={part.length} onChange={set("length")} /></L>
+                {part.outline === "trapezoid" && <L label="Top width"><input type="number" className="input" value={part.topLength} onChange={set("topLength")} /></L>}
+                <L label={part.outline === "trapezoid" ? "Height (true length)" : "Width"}><input type="number" className="input" value={part.width} onChange={set("width")} /></L>
+                {part.outline === "trapezoid" && <L label="Top shifted right by"><input type="number" className="input" value={part.topOffset || 0} onChange={set("topOffset")} /></L>}
+              </div>
+            )}
           </div>
         )}
 

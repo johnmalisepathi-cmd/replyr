@@ -48,13 +48,18 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "shape", "transition_type", "rect_length_mm", "rect_width_mm", "offset_x_mm", "offset_y_mm", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
+        required: ["name", "shape", "transition_type", "rect_length_mm", "rect_width_mm", "top_rect_length_mm", "top_rect_width_mm", "plate_outline", "top_length_mm", "corner_points", "offset_x_mm", "offset_y_mm", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "holes", "notes", "confidence"],
         properties: {
           name: { type: "string", description: "Part mark or short name, e.g. 'P1 Cone' or 'Side plate'" },
           shape: { type: "string", enum: ["cone", "transition", "cylinder", "flat_plate", "bent_plate", "other"], description: "cone = concentric (both centres on one axis); transition = square-to-round, rectangle-to-round, or an eccentric (offset) cone" },
-          transition_type: { type: "string", enum: ["square_to_round", "rect_to_round", "eccentric_cone", "none"], description: "For shape transition only; otherwise none" },
-          rect_length_mm: { ...num, description: "Transition: square/rectangle end, X size" },
-          rect_width_mm: { ...num, description: "Transition: square/rectangle end, Y size" },
+          transition_type: { type: "string", enum: ["square_to_round", "rect_to_round", "rect_to_rect", "eccentric_cone", "none"], description: "For shape transition only; otherwise none. rect_to_rect = a rectangular chute or hopper (both ends rectangular)" },
+          rect_length_mm: { ...num, description: "Transition: bottom square/rectangle end, X size" },
+          rect_width_mm: { ...num, description: "Transition: bottom square/rectangle end, Y size" },
+          top_rect_length_mm: { ...num, description: "rect_to_rect only: top rectangle X size" },
+          top_rect_width_mm: { ...num, description: "rect_to_rect only: top rectangle Y size" },
+          plate_outline: { type: "string", enum: ["rect", "trapezoid", "polygon"], description: "Flat plate outline. trapezoid: length_mm is the bottom edge, top_length_mm the top edge, width_mm the true height. polygon: give corner_points" },
+          top_length_mm: { ...num, description: "Trapezoid plate: top edge length" },
+          corner_points: { type: ["string", "null"], description: "Polygon plate: corners in order as 'x,y; x,y; …' in mm, else null" },
           offset_x_mm: { ...num, description: "Transition / eccentric cone: top (round) centre offset from the bottom centre, X (to the right in the front view). 0 if centred" },
           offset_y_mm: { ...num, description: "Same, Y (towards the back). 0 if centred" },
           quantity: { type: "integer", description: "Quantity per assembly; 1 if not stated" },
@@ -89,10 +94,11 @@ const SCHEMA = {
             items: {
               type: "object",
               additionalProperties: false,
-              required: ["diameter_mm", "slot_length_mm", "x_mm", "y_mm"],
+              required: ["diameter_mm", "slot_length_mm", "opening_width_mm", "x_mm", "y_mm"],
               properties: {
-                diameter_mm: { type: "number" },
+                diameter_mm: { type: "number", description: "Round hole or slot width; for a rectangular opening its height (Y)" },
                 slot_length_mm: { type: ["number", "null"], description: "Overall slot length, or null for a round hole" },
+                opening_width_mm: { type: ["number", "null"], description: "Rectangular opening only: its width (X); null otherwise. x_mm / y_mm are its centre" },
                 x_mm: { type: "number" },
                 y_mm: { type: "number" },
               },
@@ -119,7 +125,7 @@ const DESCRIPTION_RULES = `There is no drawing: the customer has described the p
 - Use null for anything not stated and list it in warnings so the customer can fill it in. Never invent dimensions.
 - Name parts P1, P2… unless the description names them.`;
 
-const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a transition (square-to-round, rectangle-to-round, or an eccentric/offset cone where the top centre is not over the bottom centre), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. For a transition the round end is the top (small_diameter_mm); give the square/rectangle sizes or, for an eccentric cone, the bottom diameter (large_diameter_mm), plus the height and the offset of the top centre. Put curved (rolled) SHS, RHS, CHS, angles and flat bars in rolled_sections, not in parts. Use "other" for anything else (straight sections, machined parts, fasteners) and describe it in notes.
+const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a transition (square-to-round, rectangle-to-round, or an eccentric/offset cone where the top centre is not over the bottom centre), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. For a rectangular chute or hopper (both ends rectangular) use transition with transition_type rect_to_rect and give both rectangles (bottom = rect_*, top = top_rect_*), the height and the offset; list its flanges as separate flat plates with the opening as a rectangular hole. If the drawing lists the chute as separate side plates (trapezoids), still give one rect_to_rect transition and say so in notes. For a transition with a round end, the round end is the top (small_diameter_mm); give the square/rectangle sizes or, for an eccentric cone, the bottom diameter (large_diameter_mm), plus the height and the offset of the top centre. Put curved (rolled) SHS, RHS, CHS, angles and flat bars in rolled_sections, not in parts. Use "other" for anything else (straight sections, machined parts, fasteners) and describe it in notes.
 
 Rules:
 - Read only what the drawing shows. Use null for any value that is not on the drawing; never guess numbers.

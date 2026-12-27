@@ -29,7 +29,8 @@ const toDeg = (r) => {
   while (d >= 360) d -= 360;
   return d;
 };
-export const mark = (info) => [info.assy, info.part].filter(Boolean).join("-") || "PART";
+// Part names that already start with the assembly number (e.g. CH-001-01) are not prefixed twice.
+export const mark = (info) => (info.assy && String(info.part || "").startsWith(info.assy) ? info.part : [info.assy, info.part].filter(Boolean).join("-") || "PART");
 export const bevelText = (b) => (b && Number(b.angle) > 0 ? `BEVEL ${b.angle}°${Number(b.land) ? ` ${b.land} LAND` : ""} ${b.side === "both" ? "BOTH SIDES" : b.side === "inside" ? "INSIDE" : "OUTSIDE"}` : "");
 
 /** DXF text for all pieces, laid side by side. */
@@ -257,7 +258,7 @@ function drawGAPage(K, info, pieces, facts, sum) {
   const g = info.ga;
   const sym = pieces.every((q) => q.sym?.symmetric);
   titleRow(K, p, info, `${info.desc ? `${info.desc} · ` : ""}${info.grade} · ${info.thickness} mm`, [
-    [KIND_LABEL[g.kind] || "PART", "navy"],
+    [info.flatCut ? "CHUTE PLATES · LASER ONLY" : KIND_LABEL[g.kind] || "PART", "navy"],
     [`${pieces.length} PIECE${pieces.length > 1 ? "S" : ""}`, "teal"],
     [sym ? "SYMMETRICAL" : "NOT SYMMETRICAL", sym ? "teal" : "red"],
     [`QTY ${sum.qty}`, "blue"],
@@ -385,7 +386,7 @@ function drawFlatPage(K, info, pc, i, n, sum) {
     [pc.sym?.symmetric ? "SYMMETRICAL" : "NOT SYMMETRICAL · CHECK ORIENTATION", pc.sym?.symmetric ? "teal" : "red"],
     ...(bends.length ? [[`${bends.length} BEND${bends.length > 1 ? "S" : ""} · DIRECTIONS AS SEEN FROM THIS FACE`, "blue"]] : []),
     ...(holes.length ? [[`${holes.length} HOLE${holes.length > 1 ? "S" : ""}`, "amber"]] : []),
-    ...((pc.etchLines || []).length ? [[`${pc.etchLines.length} ETCH LINES · OUTSIDE FACE SHOWN`, "red"]] : []),
+    ...((pc.etchLines || []).length ? [[`${pc.etchLines.length} ${pc.etchKind === "bend" ? "BEND" : "ETCH"} LINES · OUTSIDE FACE SHOWN`, "red"]] : []),
     ...(hasGreen ? [["GREEN ADDED", "teal"]] : []),
   ]);
   const card = { x: PM, y: 44, w: 760, h: PH - 140 - 44 };
@@ -480,14 +481,14 @@ function drawFlatPage(K, info, pc, i, n, sum) {
     });
     holes.forEach((h) => {
       const c = P([nm.minX + Number(h.x), nm.minY + Number(h.y)]);
-      const half = (Number(h.d) / 2 + (h.kind === "slot" && !h.vertical ? Number(h.length) / 2 - Number(h.d) / 2 : 0)) * k;
+      const half = (h.kind === "rect" ? Number(h.length) / 2 : Number(h.d) / 2 + (h.kind === "slot" && !h.vertical ? Number(h.length) / 2 - Number(h.d) / 2 : 0)) * k;
       const halfY = (Number(h.d) / 2 + (h.kind === "slot" && h.vertical ? Number(h.length) / 2 - Number(h.d) / 2 : 0)) * k;
       K.text(p, h.id, c.x + half + 3, c.y + halfY * 0.6, 8.5, { bold: true, color: COL.red });
     });
   }
   K.text(p, `SCALE 1:${scale} ON A3`, card.x + card.w - 16, card.y + 14, 8, { bold: true, color: COL.slate, align: "right" });
   // legend
-  const lg = [["Cut line", COL.ink, undefined], ...(hasGreen ? [["Nominal line (before green)", COL.green, [6, 3]]] : []), ...(bends.length ? [["Bend line", COL.blue, [10, 3, 2, 3]]] : []), ...(etch.length ? [["Etch line (press here)", COL.red, [2, 2]]] : [])];
+  const lg = [["Cut line", COL.ink, undefined], ...(hasGreen ? [["Nominal line (before green)", COL.green, [6, 3]]] : []), ...(bends.length ? [["Bend line", COL.blue, [10, 3, 2, 3]]] : []), ...(etch.length ? [[pc.etchKind === "bend" ? "Bend line (press here)" : "Etch line (press here)", COL.red, [2, 2]]] : [])];
   lg.forEach(([s, c, dash], j) => {
     const lx = card.x + 16 + j * 170;
     p.drawLine({ start: { x: lx, y: card.y + 18 }, end: { x: lx + 22, y: card.y + 18 }, thickness: 1.2, color: c, dashArray: dash });
@@ -517,10 +518,21 @@ function drawFlatPage(K, info, pc, i, n, sum) {
       return [`B${j + 1}`, up ? "UP" : "DOWN", bl.label.replace(/^(UP|DOWN) /, ""), n1(pos)];
     }), 8);
   }
+  // edge lengths of a tapered plate (top and bottom ends), so the operator can mark it out
+  const edgeOf = (ids) => pc.edges.find((e) => e.kind === "line" && (ids.includes(e.id) || ids.includes(e.label)));
+  [[edgeOf(["top", "Top edge"]), "above"], [edgeOf(["bottom", "Bottom edge"]), "below"]].forEach(([e, side]) => {
+    if (!e || Math.abs(Math.abs(e.b[0] - e.a[0]) - b.w) < 0.5 || Math.abs(e.a[1] - e.b[1]) > 0.5) return;
+    const [x1, x2] = [e.a[0], e.b[0]].sort((u, v) => u - v);
+    drawDim(K, p, P, { side, off: side === "above" ? 22 : 18, a: [x1, e.a[1]], b: [x2, e.a[1]], text: n1(x2 - x1) }, k);
+  });
+  if (pc.edges.length > 4 && pc.edges.every((e) => e.kind === "line") && !etch.length) {
+    const cs = pc.edges.map((e) => e.a);
+    y = K.grid(p, rx, y, rw, "CORNERS (from 0,0)", [["POINT", 0], ["X", rw - 80, "right"], ["Y", rw - 24, "right"]], cs.map((q, j) => [`C${j + 1}`, n1(q[0] - b.minX), n1(q[1] - b.minY)]), Math.max(4, Math.floor((y - 70) / 15) - 3));
+  }
   if (etch.length) {
     const rows = Math.max(4, Math.floor((y - 70) / 15) - 4);
     const list = etch.length > rows ? [...etch.slice(0, rows - 1)] : etch;
-    y = K.grid(p, rx, y, rw, "ETCH LINES · PRESS TOWARDS THE INSIDE", [["LINE", 0], ["BEND ANGLE", 60, "left"], ["LENGTH", rw - 24, "right"]], [...list.map((el) => [el.id, `${el.angle.toFixed(1)}°`, n1(el.length)]), ...(etch.length > list.length ? [[`+${etch.length - list.length} more`, "see DXF layer ETCH", ""]] : [])], rows + 1);
+    y = K.grid(p, rx, y, rw, pc.etchKind === "bend" ? "BEND LINES · PRESS TOWARDS THE INSIDE" : "ETCH LINES · PRESS TOWARDS THE INSIDE", [["LINE", 0], ["BEND ANGLE", 60, "left"], ["LENGTH", rw - 24, "right"]], [...list.map((el) => [el.id, `${el.angle.toFixed(1)}°`, n1(el.length)]), ...(etch.length > list.length ? [[`+${etch.length - list.length} more`, "see DXF layer ETCH", ""]] : [])], rows + 1);
   }
   if (holes.length) y = K.grid(p, rx, y, rw, "HOLES (from 0,0)", [["HOLE", 0], ["SIZE", 45, "left"], ["X", rw - 80, "right"], ["Y", rw - 24, "right"]], holes.map((h) => [h.id, holeLabel(h), n1(h.x), n1(h.y)]), Math.max(4, Math.floor((y - 70) / 15) - 3));
 }

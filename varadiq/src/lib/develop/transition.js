@@ -61,7 +61,7 @@ export function transitionSurface(p) {
   const ox = Number(p.offsetX) || 0;
   const oy = Number(p.offsetY) || 0;
   const T = (phi) => [ox + r * Math.cos(phi), H, oy + r * Math.sin(phi)];
-  if (!(H > 0 && r > 0)) throw new Error("Enter the round diameter and the height.");
+  if (!(H > 0 && (r > 0 || (p.top === "rect" && p.bottom !== "round")))) throw new Error(p.top === "rect" ? "Enter the height." : "Enter the round diameter and the height.");
 
   if (p.bottom === "round") {
     const D1 = Number(p.dLarge) + adj;
@@ -79,6 +79,7 @@ export function transitionSurface(p) {
   const L = Number(p.rectL) + adj;
   const W = Number(p.rectW) + adj;
   if (!(L > 0 && W > 0)) throw new Error("Enter the rectangle length and width.");
+  if (p.top === "rect") return rectToRect(p, { L, W, H, adj, ox, oy, N });
   // Corners counter-clockwise from front-left; side k runs from corner k to k+1
   // and its flat triangle meets the circle where the circle faces that side.
   const C = [[-L / 2, 0, -W / 2], [L / 2, 0, -W / 2], [L / 2, 0, W / 2], [-L / 2, 0, W / 2]];
@@ -108,6 +109,126 @@ export function transitionSurface(p) {
   const rot = [...ring.slice(start), ...ring.slice(0, start)].map((x) => x.g);
   const name = RECT_SEAMS.find(([k]) => k === seam)?.[1] || seam;
   return { sub: L === W ? "square" : "rect", gens: rot, H, L, W, d2: d2m, ox, oy, N, seamLabel: name, sk };
+}
+
+/** Rectangle to rectangle (chutes, hoppers): corner lines plus mid-side lines, starting at the seam. */
+function rectToRect(p, { L, W, H, adj, ox, oy, N }) {
+  const l = Number(p.topL) + adj;
+  const w = Number(p.topW) + adj;
+  if (!(l > 0 && w > 0)) throw new Error("Enter the top length and width.");
+  const C = [[-L / 2, 0, -W / 2], [L / 2, 0, -W / 2], [L / 2, 0, W / 2], [-L / 2, 0, W / 2]];
+  const T = [[ox - l / 2, H, oy - w / 2], [ox + l / 2, H, oy - w / 2], [ox + l / 2, H, oy + w / 2], [ox - l / 2, H, oy + w / 2]];
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+  const seam = p.seam || "side1";
+  const ring = [];
+  for (let k = 0; k < 4; k++) {
+    const j = (k + 1) % 4;
+    ring.push({ g: [C[k], T[k]], seam: seam === `corner${k === 0 ? 4 : k}` });
+    // mid-side lines are flat (no bend); they let the part be split or seamed mid-side
+    ring.push({ g: [mid(C[k], C[j]), mid(T[k], T[j])], seam: seam === `side${k + 1}` });
+  }
+  let start = ring.findIndex((x) => x.seam);
+  if (start < 0) start = 1;
+  const gens = [...ring.slice(start), ...ring.slice(0, start)].map((x) => x.g);
+  const name = RECT_SEAMS.find(([k]) => k === seam)?.[1] || seam;
+  const corners = C.map((c, k) => [c, T[k]]);
+  return { sub: "rect2rect", gens, H, L, W, topL: l, topW: w, d2: null, ox, oy, N, seamLabel: name, corners };
+}
+
+const plane = (n, pt) => ({ n, d: dot3(n, pt) });
+function meet3(a, b, c) {
+  // point on three planes (Cramer's rule)
+  const det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  const M = [a.n, b.n, c.n];
+  const D = det(M);
+  const col = (i) => M.map((r, k) => r.map((v, j) => (j === i ? [a.d, b.d, c.d][k] : v)));
+  return [det(col(0)) / D, det(col(1)) / D, det(col(2)) / D];
+}
+
+export const FITUPS = [
+  ["fb_between", "Front & back plates fit between the side plates"],
+  ["sides_between", "Side plates fit between the front & back plates"],
+  ["mitre", "Mitred corners (every plate to the outside corner)"],
+];
+
+/**
+ * Four separate plates for a rectangle-to-rectangle transition, sized on the
+ * OUTSIDE face. A plate that fits between its neighbours stops at their inside
+ * face; a full plate runs to the outside corner.
+ */
+function rectPlates(p) {
+  const t = Number(p.thickness) || 0;
+  const basis = p.basis || "outside";
+  const grow = basis === "inside" ? 2 * t : basis === "mean" ? t : 0;
+  const L = Number(p.rectL) + grow;
+  const W = Number(p.rectW) + grow;
+  const l = Number(p.topL) + grow;
+  const w = Number(p.topW) + grow;
+  const H = Number(p.height);
+  const ox = Number(p.offsetX) || 0;
+  const oy = Number(p.offsetY) || 0;
+  if (!(L > 0 && W > 0 && l > 0 && w > 0 && H > 0)) throw new Error("Enter both rectangle sizes and the height.");
+  const C = [[-L / 2, 0, -W / 2], [L / 2, 0, -W / 2], [L / 2, 0, W / 2], [-L / 2, 0, W / 2]];
+  const T = [[ox - l / 2, H, oy - w / 2], [ox + l / 2, H, oy - w / 2], [ox + l / 2, H, oy + w / 2], [ox - l / 2, H, oy + w / 2]];
+  const centre = [ox / 2, H / 2, oy / 2];
+  const outer = C.map((c, k) => {
+    const j = (k + 1) % 4;
+    let n = unit3(x3(s3(C[j], c), s3(T[k], c)));
+    if (dot3(n, s3(c, centre)) < 0) n = [-n[0], -n[1], -n[2]];
+    return plane(n, c);
+  });
+  const inner = outer.map((pl) => ({ n: pl.n, d: pl.d - t }));
+  const fit = p.fitup || "fb_between";
+  const between = (k) => (fit === "fb_between" ? k % 2 === 0 : fit === "sides_between" ? k % 2 === 1 : false);
+  const floor = plane([0, 1, 0], [0, 0, 0]);
+  const roof = plane([0, 1, 0], [0, H, 0]);
+  const NAMES = ["Front plate (side 1)", "Right plate (side 2)", "Back plate (side 3)", "Left plate (side 4)"];
+  const pieces = [0, 1, 2, 3].map((k) => {
+    const prev = (k + 3) % 4;
+    const next = (k + 1) % 4;
+    const leftPl = between(k) ? inner[prev] : outer[prev];
+    const rightPl = between(k) ? inner[next] : outer[next];
+    const BL = meet3(outer[k], leftPl, floor);
+    const BR = meet3(outer[k], rightPl, floor);
+    const TR = meet3(outer[k], rightPl, roof);
+    const TL = meet3(outer[k], leftPl, roof);
+    const u = unit3(s3(BR, BL));
+    const q = s3(TL, BL);
+    const v = unit3(s3(q, u.map((x) => x * dot3(q, u))));
+    const flat = (P) => [dot3(s3(P, BL), u), dot3(s3(P, BL), v)];
+    let pts = [BL, BR, TR, TL].map(flat);
+    const minX = Math.min(...pts.map((z) => z[0]));
+    pts = pts.map(([x, y]) => [x - minX, y]);
+    const cornerNo = (i) => (i === 0 ? 4 : i);
+    return {
+      name: NAMES[k],
+      edges: [
+        lineEdge("bottom", pts[0], pts[1], "Bottom end"),
+        lineEdge("seamB", pts[1], pts[2], `Corner ${cornerNo(next)}`),
+        lineEdge("top", pts[2], pts[3], "Top end"),
+        lineEdge("seamA", pts[3], pts[0], `Corner ${cornerNo(k)}`),
+      ],
+      bendLines: [],
+      etchLines: [],
+      fit: between(k) ? "between" : "full",
+    };
+  });
+  const slant = pieces.map((pc) => Math.max(...pc.edges.map((e) => Math.max(e.a?.[1] || 0, e.b?.[1] || 0))));
+  const fitName = FITUPS.find(([k]) => k === fit)?.[1] || fit;
+  return {
+    kind: "transition",
+    flatCut: true,
+    pieces,
+    facts: [
+      ["Shape (outside sizes)", `${L.toFixed(0)} × ${W.toFixed(0)} → ${l.toFixed(0)} × ${w.toFixed(0)}`],
+      ["Height", `${H} mm`],
+      ["Top centre offset", `X ${ox} · Y ${oy} mm`],
+      ["Made as", "4 separate plates, welded at the corners"],
+      ["Corner fit-up", fitName],
+      ["True length of each plate", slant.map((s) => s.toFixed(1)).join(" / ")],
+    ],
+    dims: { sub: "rect2rect", gens: C.map((c, k) => [c, T[k]]), corners: C.map((c, k) => [c, T[k]]), H, L: L - t, W: W - t, topL: l - t, topW: w - t, d2: null, ox, oy, segments: 4, cutGens: [], outside: true },
+  };
 }
 
 /** Unit normal of the facet between generators g and h (pointing out of the part). */
@@ -192,6 +313,7 @@ function level({ b, t }) {
 const dedupe = (pts) => pts.filter((q, i) => i === 0 || d2(q, pts[i - 1]) > 1e-6);
 
 export function developTransition(p) {
+  if (p.bottom !== "round" && p.top === "rect" && p.build === "plates") return rectPlates(p);
   const s = transitionSurface(p);
   const { gens, H } = s;
   const n = gens.length;
@@ -224,7 +346,7 @@ export function developTransition(p) {
   }
   cuts.push(n);
 
-  const roundEnd = s.sub === "round" ? "Large end" : s.sub === "square" ? "Square end" : "Rectangle end";
+  const roundEnd = s.sub === "round" ? "Large end" : s.sub === "square" ? "Square end" : s.sub === "rect2rect" ? "Bottom end" : "Rectangle end";
   let etchNo = 0;
   const pieces = cuts.slice(0, -1).map((c0, k) => {
     const c1 = cuts[k + 1];
@@ -238,7 +360,7 @@ export function developTransition(p) {
     const edges = [
       polyEdge("bottom", B, roundEnd),
       lineEdge("seamB", B[B.length - 1], Tt[0], "Seam"),
-      polyEdge("top", Tt, "Round end"),
+      polyEdge("top", Tt, s.sub === "rect2rect" ? "Top end" : "Round end"),
       lineEdge("seamA", Tt[Tt.length - 1], B[0], "Seam"),
     ];
     const etch = [];
@@ -248,11 +370,11 @@ export function developTransition(p) {
       etchNo += 1;
       etch.push({ id: `E${etchNo}`, a: b[j], b: t[j], angle: ang, length: d2(b[j], t[j]), label: `E${etchNo} ${ang.toFixed(1)}°` });
     }
-    return { name: segs > 1 ? `Segment ${k + 1} of ${segs}` : s.sub === "round" ? "Eccentric cone" : "Transition", edges, bendLines: [], etchLines: etch };
+    return { name: segs > 1 ? `Segment ${k + 1} of ${segs}` : s.sub === "round" ? "Eccentric cone" : "Transition", edges, bendLines: [], etchLines: etch, etchKind: s.sub === "rect2rect" ? "bend" : "etch" };
   });
 
   const maxBend = Math.max(...pieces.flatMap((pc) => pc.etchLines.map((e) => e.angle)), 0);
-  const what = s.sub === "round" ? `Ø${(+s.D1).toFixed(0)} → Ø${(+s.d2).toFixed(0)}` : `${(+s.L).toFixed(0)} × ${(+s.W).toFixed(0)} → Ø${(+s.d2).toFixed(0)}`;
+  const what = s.sub === "round" ? `Ø${(+s.D1).toFixed(0)} → Ø${(+s.d2).toFixed(0)}` : s.sub === "rect2rect" ? `${(+s.L).toFixed(0)} × ${(+s.W).toFixed(0)} → ${(+s.topL).toFixed(0)} × ${(+s.topW).toFixed(0)}` : `${(+s.L).toFixed(0)} × ${(+s.W).toFixed(0)} → Ø${(+s.d2).toFixed(0)}`;
   return {
     kind: "transition",
     pieces,
@@ -261,7 +383,8 @@ export function developTransition(p) {
       ["Height", `${H} mm`],
       ["Top centre offset", `X ${s.ox} · Y ${s.oy} mm`],
       ["Seam", s.seamLabel],
-      ["Etch lines", `${pieces.reduce((a, pc) => a + pc.etchLines.length, 0)} (${s.N} per ${s.sub === "round" ? "quarter" : "corner"})`],
+      ...(s.sub === "rect2rect" ? [["Bend allowance", "Developed on the mean line (sharp corners); check against your press brake tooling"]] : []),
+      s.sub === "rect2rect" ? ["Corner bends", `${pieces.reduce((a, pc) => a + pc.etchLines.length, 0)} (press brake)`] : ["Etch lines", `${pieces.reduce((a, pc) => a + pc.etchLines.length, 0)} (${s.N} per ${s.sub === "round" ? "quarter" : "corner"})`],
       ["Largest bend at an etch line", `${maxBend.toFixed(1)}°`],
     ],
     dims: { ...s, segments: segs, cutGens: cuts.slice(0, -1).map((c) => gens[c % n]) },
@@ -273,5 +396,6 @@ export function transitionEnvelope(dims, t) {
   const pts = dims.gens.flat();
   const xs = pts.map((q) => q[0]);
   const zs = pts.map((q) => q[2]);
-  return { L: Math.max(...xs) - Math.min(...xs) + t, W: Math.max(...zs) - Math.min(...zs) + t, H: dims.H };
+  const add = dims.outside ? 0 : t;
+  return { L: Math.max(...xs) - Math.min(...xs) + add, W: Math.max(...zs) - Math.min(...zs) + add, H: dims.H };
 }

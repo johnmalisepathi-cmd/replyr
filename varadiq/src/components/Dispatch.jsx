@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { LEGAL, TRUCKS, planDispatch, rolledEnvelope } from "../lib/develop/dispatch.js";
 import { calcPart } from "../lib/develop/partCalc.js";
+import { mark } from "../lib/develop/exports.js";
 import { developSection, sectionOutline, sizeLabel } from "../lib/develop/sections.js";
 
 // Dispatch: every part's weight and size, bundles of identical items, and the
@@ -26,7 +27,7 @@ function autoItems(parts, sections) {
   parts.forEach((p) => {
     try {
       const c = calcPart(p);
-      out.push({ id: `p${p.id}`, mark: [p.assy, p.name].filter(Boolean).join("-") || p.name, desc: [p.desc, `${p.grade} ${c.t} mm`].filter(Boolean).join(" · "), L: c.env.L, W: c.env.W, H: c.env.H, kg: c.kgEach, qty: Number(p.qty) || 1, auto: true });
+      out.push({ id: `p${p.id}`, mark: mark({ assy: p.assy, part: p.name }), desc: [p.desc, `${p.grade} ${c.t} mm`].filter(Boolean).join(" · "), L: c.env.L, W: c.env.W, H: c.env.H, kg: c.kgEach, qty: Number(p.qty) || 1, auto: true });
     } catch {
       /* parts with missing values are skipped */
     }

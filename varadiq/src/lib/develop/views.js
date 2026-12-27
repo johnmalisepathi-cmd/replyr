@@ -105,15 +105,21 @@ function shellViews(r1, r2, H, t, segments) {
   return { front, top, side, iso: isoV };
 }
 
-function plateViews(L, W, t, holes) {
-  const holeLines = (holes || []).filter((h) => Number(h.d) > 0).map((h) => holeEdges(h, Number(h.x), Number(h.y)).flatMap((e) => edgePoints(e, 2)));
-  const front = view([rect(0, 0, L, t)], [], [], [{ a: [0, 0], b: [L, 0], side: "below", text: fmt(L) }, { a: [L, 0], b: [L, t], side: "right", text: `${fmt(t)} THK` }]);
+function plateViews(L, W, t, holes, outline) {
+  const ol = outline || [[0, 0], [L, 0], [L, W], [0, W]];
   const hs = (holes || []).filter((h) => Number(h.d) > 0);
-  const top = view([rect(0, 0, L, W), ...holeLines], [], [], [{ a: [L, 0], b: [L, W], side: "right", text: fmt(W) }, ...hs.map((h) => ({ kind: "note", at: [Number(h.x) + Number(h.d) * 0.7, Number(h.y) + Number(h.d) * 0.7], text: h.id, tone: "red" }))]);
+  const holeLines = hs.map((h) => holeEdges(h, Number(h.x), Number(h.y)).flatMap((e) => edgePoints(e, 2)));
+  const front = view([rect(0, 0, L, t)], [], [], [{ a: [0, 0], b: [L, 0], side: "below", text: fmt(L) }, { a: [L, 0], b: [L, t], side: "right", text: `${fmt(t)} THK` }]);
+  const note = (h) => {
+    const k = h.kind === "rect" ? 0.6 : 0.7;
+    const dx = h.kind === "rect" ? Number(h.length) / 2 : Number(h.d) * k;
+    return { kind: "note", at: [Number(h.x) + dx + 4, Number(h.y) + Number(h.d) * k], text: h.id, tone: "red" };
+  };
+  const top = view([[...ol, ol[0]], ...holeLines], [], [], [{ a: [L, 0], b: [L, W], side: "right", text: fmt(W) }, ...hs.map(note)]);
   const side = view([rect(0, 0, W, t)], [], [], [{ a: [0, 0], b: [W, 0], side: "below", text: fmt(W) }]);
-  const box = [[0, 0, 0], [L, 0, 0], [L, 0, W], [0, 0, W], [0, t, 0], [L, t, 0], [L, t, W], [0, t, W]].map(iso);
-  const e = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
-  return { front, top, side, iso: view(e.map(([a, b2]) => [box[a], box[b2]])) };
+  const lo = ol.map(([x, y]) => iso([x, 0, y]));
+  const hi = ol.map(([x, y]) => iso([x, t, y]));
+  return { front, top, side, iso: view([[...lo, lo[0]], [...hi, hi[0]], ...ol.map((_, i) => [lo[i], hi[i]])]) };
 }
 
 /** Leg dimensions (to the outside mould lines), bend angles and radius for a bent profile. */
@@ -240,7 +246,9 @@ function transitionViews(dims, t) {
   const ys = bot.map((q) => q[2]);
   const bx = [Math.min(...xs), Math.max(...xs)];
   const by = [Math.min(...ys), Math.max(...ys)];
-  const corner = gens.filter((g, i) => g[0] === gens[(i + 1) % gens.length][0] || dims.sub === "round").filter((_, i, a) => dims.sub !== "round" || i % Math.max(1, Math.round(a.length / 16)) === 0);
+  const corner = dims.corners || gens.filter((g, i) => g[0] === gens[(i + 1) % gens.length][0] || dims.sub === "round").filter((_, i, a) => dims.sub !== "round" || i % Math.max(1, Math.round(a.length / 16)) === 0);
+  const topX = top.map((q) => q[0]);
+  const topLbl = dims.topL ? `${fmt(dims.topL + t)} OUTSIDE` : `Ø${fmt(dims.d2 + t)} OD`;
   const roundLbl = (d) => `Ø${fmt(d + t)} OD`;
   const front = view(
     [hull2([...bot, ...top].map(F))],
@@ -248,7 +256,7 @@ function transitionViews(dims, t) {
     corner.map((g) => [F(g[0]), F(g[1])]),
     [
       { a: [bx[0], 0], b: [bx[1], 0], side: "below", text: dims.sub === "round" ? roundLbl(dims.D1) : `${fmt(dims.L + t)} OUTSIDE` },
-      { a: [dims.ox - dims.d2 / 2, H], b: [dims.ox + dims.d2 / 2, H], side: "above", text: roundLbl(dims.d2) },
+      { a: [Math.min(...topX), H], b: [Math.max(...topX), H], side: "above", text: topLbl },
       { a: [bx[1], 0], b: [bx[1], H], side: "right", text: fmt(H) },
     ],
   );
@@ -273,5 +281,5 @@ export function gaViews(kind, dims, t, { segments = 1, holes = [] } = {}) {
   if (kind === "cylinder") return shellViews(dims.D / 2, dims.D / 2, dims.H, t, segments);
   if (kind === "bent") return bentViews(dims, holes);
   if (kind === "transition") return transitionViews(dims, t);
-  return plateViews(dims.L, dims.W, t, holes);
+  return plateViews(dims.L, dims.W, t, holes, dims.outline);
 }
