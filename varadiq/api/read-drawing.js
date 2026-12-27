@@ -1,0 +1,118 @@
+import Anthropic from "@anthropic-ai/sdk";
+
+// Reads a fabrication drawing (PDF) and returns the parts it shows, each as
+// a shape the Develop tool can build: cone, cylinder/shell, flat plate or
+// bent plate, with dimensions, material, thickness and quantity. The engineer
+// checks every value before anything is made.
+
+export const config = { maxDuration: 60 };
+
+const client = new Anthropic({ timeout: 55_000, maxRetries: 0 });
+const MODEL = process.env.DRAWING_MODEL || "claude-opus-5-6";
+const MAX_PDF_BYTES = 3_000_000; // Vercel caps request bodies at about 4.5 MB (base64 adds a third)
+
+const num = { type: ["number", "null"] };
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "parts", "warnings"],
+  properties: {
+    title: { type: "string", description: "Drawing title or job name, or an empty string" },
+    warnings: { type: "array", items: { type: "string" }, description: "Anything unclear, missing or contradictory on the drawing" },
+    parts: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "shape", "quantity", "material", "grade", "thickness_mm", "diameter_basis", "large_diameter_mm", "small_diameter_mm", "height_mm", "diameter_mm", "length_mm", "width_mm", "inside_radius_mm", "bends", "notes", "confidence"],
+        properties: {
+          name: { type: "string", description: "Part mark or short name, e.g. 'P1 Cone' or 'Side plate'" },
+          shape: { type: "string", enum: ["cone", "cylinder", "flat_plate", "bent_plate", "other"] },
+          quantity: { type: "integer", description: "Quantity per assembly; 1 if not stated" },
+          material: { type: ["string", "null"], description: "Material family, e.g. Mild steel, Stainless steel, Hardox, Bisalloy, Strenx, Aluminium, Titanium" },
+          grade: { type: ["string", "null"], description: "Grade as written, e.g. 'Hardox 450', 'Bis 80', '316', 'AS/NZS 3678 Gr 350'" },
+          thickness_mm: num,
+          diameter_basis: { type: "string", enum: ["inside", "outside", "mean", "unknown"], description: "Whether cone/cylinder diameters are inside, outside or mean" },
+          large_diameter_mm: { ...num, description: "Cone: larger end diameter" },
+          small_diameter_mm: { ...num, description: "Cone: smaller end diameter" },
+          height_mm: { ...num, description: "Cone or cylinder: vertical height" },
+          diameter_mm: { ...num, description: "Cylinder/shell diameter" },
+          length_mm: { ...num, description: "Flat plate length, or bent plate length along the bend lines" },
+          width_mm: { ...num, description: "Flat plate width" },
+          inside_radius_mm: { ...num, description: "Bend inside radius if stated" },
+          bends: {
+            type: "array",
+            description: "Bent plate only: the flat legs in order, each with the bend angle that follows it (last leg's angle is null). Leg lengths as dimensioned on the drawing.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["leg_mm", "angle_deg", "leg_basis"],
+              properties: {
+                leg_mm: { type: "number" },
+                angle_deg: num,
+                leg_basis: { type: "string", enum: ["outside", "inside", "unknown"], description: "Whether the leg is dimensioned to the outside or inside of the bend" },
+              },
+            },
+          },
+          notes: { type: "string" },
+          confidence: { type: "string", enum: ["high", "medium", "low"] },
+        },
+      },
+    },
+  },
+};
+
+const PROMPT = `You are reading a steel/plate fabrication drawing for a workshop. List every part that is a cone (concentric frustum), a cylinder/shell, a flat plate, or a bent plate (press-brake folded), with the dimensions needed to make it. Use "other" for anything else (sections, machined parts, fasteners) and describe it in notes.
+
+Rules:
+- Read only what the drawing shows. Use null for any value that is not on the drawing; never guess numbers.
+- All lengths in millimetres. Convert if the drawing uses other units, and say so in warnings.
+- For cones and cylinders, say whether the diameters are inside, outside or mean if the drawing makes it clear, otherwise "unknown".
+- For bent plates, list the legs in order with the bend angle after each leg (the included bend angle as drawn, e.g. 90).
+- Put anything unclear, missing or contradictory in warnings, and set confidence accordingly.`;
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "Use POST" });
+  }
+  if (!process.env.ANTHROPIC_API_KEY) return res.status(500).json({ error: "ai_not_configured" });
+  const origin = req.headers.origin;
+  if (origin && new URL(origin).host !== req.headers.host) return res.status(403).json({ error: "Not allowed" });
+
+  const pdf = typeof req.body?.pdf === "string" ? req.body.pdf.replace(/^data:application\/pdf;base64,/, "") : "";
+  if (!pdf || !/^[A-Za-z0-9+/=]+$/.test(pdf.slice(0, 200))) return res.status(400).json({ error: "no_pdf" });
+  if ((pdf.length * 3) / 4 > MAX_PDF_BYTES) return res.status(413).json({ error: "too_large" });
+
+  try {
+    const response = await client.beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } },
+            { type: "text", text: PROMPT },
+          ],
+        },
+      ],
+    });
+    if (response.stop_reason === "refusal") return res.status(200).json({ error: "refused" });
+    if (response.stop_reason !== "end_turn") {
+      console.error("read-drawing: stopped early", response.stop_reason);
+      return res.status(502).json({ error: response.stop_reason === "max_tokens" ? "too_many_parts" : "unreadable" });
+    }
+    const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    return res.status(200).json(JSON.parse(text));
+  } catch (error) {
+    console.error("read-drawing failed:", error?.status ?? "", error?.message ?? error);
+    if (error instanceof Anthropic.APIConnectionTimeoutError) return res.status(504).json({ error: "timeout" });
+    if (error instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "busy" });
+    if (error instanceof Anthropic.APIError) return res.status(502).json({ error: `upstream_${error.status}` });
+    return res.status(500).json({ error: "server_error" });
+  }
+}

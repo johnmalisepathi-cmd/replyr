@@ -110,6 +110,7 @@ function MarketNav({ route, user, admin }) {
       <div className="section flex h-16 items-center justify-between gap-2">
         <Logo compact />
         <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+          {link("/develop", "Develop")}
           {link("/suppliers", <><span className="sm:hidden">Workshops</span><span className="hidden sm:inline">For workshops</span></>)}
           {admin && link("/admin", "Admin")}
           {cloudEnabled && (

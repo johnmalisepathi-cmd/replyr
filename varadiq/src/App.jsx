@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { go, useRoute } from "./lib/router.js";
 import { useAppState } from "./lib/store.js";
 import { setCurrentLocale } from "./lib/locale.js";
@@ -15,11 +15,13 @@ import Quote from "./pages/Quote.jsx";
 import Suppliers from "./pages/Suppliers.jsx";
 import Admin from "./pages/Admin.jsx";
 import { isAdmin } from "./lib/market.js";
+// The engineering tools load only when opened (3D and PDF libraries are large).
+const Develop = lazy(() => import("./pages/Develop.jsx"));
 
 const NEEDS_PROFILE = ["/dashboard", "/pipeline", "/goal"];
 // The manufacturing marketplace. The older goal-agent pages still open by
 // their address but are no longer linked.
-const MARKET = ["/", "/quote", "/suppliers", "/admin", "/account", "/privacy"];
+const MARKET = ["/", "/quote", "/suppliers", "/admin", "/account", "/privacy", "/develop"];
 
 export default function App() {
   const route = useRoute();
@@ -47,6 +49,7 @@ export default function App() {
   else if (route === "/quote") page = <Quote user={user} />;
   else if (route === "/suppliers") page = <Suppliers user={user} />;
   else if (route === "/admin") page = <Admin user={user} />;
+  else if (route === "/develop") page = <Suspense fallback={<main className="section py-16 text-center text-slate-500" role="status">Loading…</main>}><Develop user={user} /></Suspense>;
   else if (route === "/onboarding") page = <Onboarding profile={profile} setProfile={setProfile} />;
   else if (route === "/dashboard") page = <Dashboard user={user} profile={profile} setProfile={setProfile} pipeline={pipeline} progress={progress} goalActions={goalActions} />;
   else if (route === "/pipeline") page = <Pipeline profile={profile} pipeline={pipeline} setStage={setStage} />;
